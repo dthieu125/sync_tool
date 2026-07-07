@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""
+Tkinter GUI for the sync tool.
+
+Run with:
+    python sync_gui.py
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+import sync_tool
+from sync_tool import DEFAULT_EXCLUDES, SyncConfig, human_size, sync_once
+
+
+APP_TITLE = "Remote Data Sync"
+SETTINGS_FILE = Path("sync_gui_settings.json")
+
+
+class SyncWorker:
+    def __init__(self, config: SyncConfig, log_queue: queue.Queue[str]) -> None:
+        self.config = config
+        self.log_queue = log_queue
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self.run, name="sync-worker", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+    def is_alive(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
+
+    def log(self, message: str) -> None:
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.log_queue.put(f"[{timestamp}] {message}")
+
+    def run(self) -> None:
+        original_log = sync_tool.log
+        sync_tool.log = self.log
+        try:
+            self.log(f"Source: {self.config.source}")
+            self.log(f"Destination: {self.config.destination}")
+            self.log(f"Interval: {self.config.interval:.0f}s")
+            self.log("Monitor started.")
+
+            while not self.stop_event.is_set():
+                started = time.monotonic()
+                try:
+                    stats = sync_once(self.config)
+                    elapsed = time.monotonic() - started
+                    self.log(
+                        "Done: "
+                        f"copied={stats.copied}, skipped={stats.skipped}, "
+                        f"deleted={stats.deleted}, failed={stats.failed}, "
+                        f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
+                    )
+                except Exception as error:
+                    self.log(f"FAILED sync: {error}")
+
+                wait_seconds = max(float(self.config.interval or 1), 1.0)
+                self.log(f"Next sync in {wait_seconds:.0f}s.")
+                self.stop_event.wait(wait_seconds)
+
+            self.log("Monitor stopped.")
+        finally:
+            sync_tool.log = original_log
+
+
+class SyncApp(tk.Tk):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title(APP_TITLE)
+        self.geometry("920x640")
+        self.minsize(780, 560)
+
+        self.log_queue: queue.Queue[str] = queue.Queue()
+        self.worker: SyncWorker | None = None
+
+        self.source_var = tk.StringVar()
+        self.destination_var = tk.StringVar()
+        self.interval_var = tk.StringVar(value="60")
+        self.delete_var = tk.BooleanVar(value=False)
+        self.checksum_var = tk.BooleanVar(value=False)
+        self.status_var = tk.StringVar(value="Idle")
+
+        self.configure_style()
+        self.build_ui()
+        self.load_settings()
+        self.poll_log_queue()
+
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def configure_style(self) -> None:
+        self.configure(bg="#f5f7fb")
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(".", font=("Segoe UI", 10))
+        style.configure("TFrame", background="#f5f7fb")
+        style.configure("Panel.TFrame", background="#ffffff", relief="flat")
+        style.configure("Header.TLabel", background="#f5f7fb", foreground="#182230", font=("Segoe UI", 18, "bold"))
+        style.configure("Subtle.TLabel", background="#f5f7fb", foreground="#667085")
+        style.configure("Panel.TLabel", background="#ffffff", foreground="#344054")
+        style.configure("Status.TLabel", background="#ffffff", foreground="#175cd3", font=("Segoe UI", 10, "bold"))
+        style.configure("TButton", padding=(12, 7))
+        style.configure("Primary.TButton", background="#2563eb", foreground="#ffffff")
+        style.map("Primary.TButton", background=[("active", "#1d4ed8"), ("disabled", "#98a2b3")])
+        style.configure("Danger.TButton", background="#dc2626", foreground="#ffffff")
+        style.map("Danger.TButton", background=[("active", "#b91c1c"), ("disabled", "#98a2b3")])
+        style.configure("TCheckbutton", background="#ffffff")
+
+    def build_ui(self) -> None:
+        outer = ttk.Frame(self, padding=20)
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(2, weight=1)
+
+        header = ttk.Frame(outer)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 16))
+        header.columnconfigure(0, weight=1)
+
+        ttk.Label(header, text=APP_TITLE, style="Header.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            header,
+            text="Sync local test output to a network drive until you close the app.",
+            style="Subtle.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(4, 0))
+
+        settings = ttk.Frame(outer, style="Panel.TFrame", padding=16)
+        settings.grid(row=1, column=0, sticky="ew", pady=(0, 14))
+        settings.columnconfigure(1, weight=1)
+
+        self.add_path_row(settings, 0, "Source", self.source_var, self.choose_source)
+        self.add_path_row(settings, 1, "Destination", self.destination_var, self.choose_destination)
+
+        ttk.Label(settings, text="Sync every", style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=(10, 0))
+        interval_frame = ttk.Frame(settings, style="Panel.TFrame")
+        interval_frame.grid(row=2, column=1, sticky="w", pady=(10, 0))
+        interval_spin = ttk.Spinbox(interval_frame, from_=5, to=86400, increment=5, textvariable=self.interval_var, width=10)
+        interval_spin.pack(side="left")
+        ttk.Label(interval_frame, text="seconds", style="Panel.TLabel").pack(side="left", padx=(8, 0))
+
+        options = ttk.Frame(settings, style="Panel.TFrame")
+        options.grid(row=3, column=1, sticky="w", pady=(12, 0))
+        ttk.Checkbutton(options, text="Delete files missing from source", variable=self.delete_var).pack(side="left")
+        ttk.Checkbutton(options, text="Use checksum compare", variable=self.checksum_var).pack(side="left", padx=(18, 0))
+
+        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=4, column=0, sticky="nw", pady=(12, 0))
+        self.exclude_text = tk.Text(settings, height=4, wrap="none", relief="solid", borderwidth=1, font=("Consolas", 10))
+        self.exclude_text.grid(row=4, column=1, sticky="ew", pady=(12, 0))
+        self.exclude_text.insert("1.0", "*.tmp\n*.lock\nlogs/debug/**")
+
+        controls = ttk.Frame(outer)
+        controls.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        controls.columnconfigure(2, weight=1)
+
+        self.start_button = ttk.Button(controls, text="Start monitor", style="Primary.TButton", command=self.start_monitor)
+        self.start_button.grid(row=0, column=0, sticky="w")
+        self.stop_button = ttk.Button(controls, text="Stop", style="Danger.TButton", command=self.stop_monitor, state="disabled")
+        self.stop_button.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        ttk.Label(controls, textvariable=self.status_var, style="Subtle.TLabel").grid(row=0, column=3, sticky="e")
+
+        log_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
+        log_panel.grid(row=2, column=0, sticky="nsew")
+        log_panel.columnconfigure(0, weight=1)
+        log_panel.rowconfigure(1, weight=1)
+
+        log_header = ttk.Frame(log_panel, style="Panel.TFrame")
+        log_header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        log_header.columnconfigure(0, weight=1)
+        ttk.Label(log_header, text="Log", style="Panel.TLabel", font=("Segoe UI", 11, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Button(log_header, text="Clear", command=self.clear_log).grid(row=0, column=1, sticky="e")
+
+        log_frame = ttk.Frame(log_panel, style="Panel.TFrame")
+        log_frame.grid(row=1, column=0, sticky="nsew")
+        log_frame.columnconfigure(0, weight=1)
+        log_frame.rowconfigure(0, weight=1)
+
+        self.log_text = tk.Text(
+            log_frame,
+            wrap="word",
+            state="disabled",
+            bg="#0f172a",
+            fg="#dbeafe",
+            insertbackground="#dbeafe",
+            relief="flat",
+            font=("Consolas", 10),
+        )
+        self.log_text.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+
+    def add_path_row(self, parent: ttk.Frame, row: int, label: str, variable: tk.StringVar, command) -> None:
+        ttk.Label(parent, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", pady=(0, 10))
+        entry = ttk.Entry(parent, textvariable=variable)
+        entry.grid(row=row, column=1, sticky="ew", padx=(0, 10), pady=(0, 10))
+        ttk.Button(parent, text="Browse", command=command).grid(row=row, column=2, sticky="e", pady=(0, 10))
+
+    def choose_source(self) -> None:
+        path = filedialog.askdirectory(title="Choose source folder")
+        if path:
+            self.source_var.set(path)
+
+    def choose_destination(self) -> None:
+        path = filedialog.askdirectory(title="Choose destination folder")
+        if path:
+            self.destination_var.set(path)
+
+    def append_log(self, message: str) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", message + "\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def clear_log(self) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.configure(state="disabled")
+
+    def poll_log_queue(self) -> None:
+        while True:
+            try:
+                message = self.log_queue.get_nowait()
+            except queue.Empty:
+                break
+            self.append_log(message)
+
+        if self.worker and not self.worker.is_alive() and self.stop_button["state"] == "normal":
+            self.set_running(False)
+
+        self.after(150, self.poll_log_queue)
+
+    def build_config(self) -> SyncConfig:
+        source_text = self.source_var.get().strip()
+        destination_text = self.destination_var.get().strip()
+        if not source_text:
+            raise ValueError("Source folder is required.")
+        if not destination_text:
+            raise ValueError("Destination folder is required.")
+
+        source = Path(source_text)
+        destination = Path(destination_text)
+        if not source.exists() or not source.is_dir():
+            raise ValueError(f"Source folder does not exist: {source}")
+
+        try:
+            interval = float(self.interval_var.get())
+        except ValueError as error:
+            raise ValueError("Sync interval must be a number.") from error
+        if interval < 5:
+            raise ValueError("Sync interval must be at least 5 seconds.")
+
+        excludes = tuple(
+            line.strip()
+            for line in self.exclude_text.get("1.0", "end").splitlines()
+            if line.strip()
+        )
+
+        return SyncConfig(
+            source=source,
+            destination=destination,
+            delete=self.delete_var.get(),
+            dry_run=False,
+            checksum=self.checksum_var.get(),
+            excludes=tuple(DEFAULT_EXCLUDES) + excludes,
+            retries=3,
+            retry_delay=2.0,
+            interval=interval,
+        )
+
+    def start_monitor(self) -> None:
+        if self.worker and self.worker.is_alive():
+            return
+
+        try:
+            config = self.build_config()
+        except ValueError as error:
+            messagebox.showerror(APP_TITLE, str(error))
+            return
+
+        self.save_settings()
+        self.worker = SyncWorker(config, self.log_queue)
+        self.worker.start()
+        self.set_running(True)
+
+    def stop_monitor(self) -> None:
+        if self.worker:
+            self.worker.stop()
+            self.log_queue.put(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Stopping monitor...")
+        self.set_running(False)
+
+    def set_running(self, running: bool) -> None:
+        state = "disabled" if running else "normal"
+        self.start_button.configure(state=state)
+        self.stop_button.configure(state="normal" if running else "disabled")
+        self.status_var.set("Monitoring" if running else "Idle")
+
+    def load_settings(self) -> None:
+        if not SETTINGS_FILE.exists():
+            return
+        try:
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+
+        self.source_var.set(data.get("source", ""))
+        self.destination_var.set(data.get("destination", ""))
+        self.interval_var.set(str(data.get("interval", "60")))
+        self.delete_var.set(bool(data.get("delete", False)))
+        self.checksum_var.set(bool(data.get("checksum", False)))
+
+        excludes = data.get("exclude")
+        if isinstance(excludes, list):
+            self.exclude_text.delete("1.0", "end")
+            self.exclude_text.insert("1.0", "\n".join(str(item) for item in excludes))
+
+    def save_settings(self) -> None:
+        excludes = [
+            line.strip()
+            for line in self.exclude_text.get("1.0", "end").splitlines()
+            if line.strip()
+        ]
+        data = {
+            "source": self.source_var.get().strip(),
+            "destination": self.destination_var.get().strip(),
+            "interval": self.interval_var.get().strip(),
+            "delete": self.delete_var.get(),
+            "checksum": self.checksum_var.get(),
+            "exclude": excludes,
+        }
+        SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def on_close(self) -> None:
+        self.save_settings()
+        if self.worker and self.worker.is_alive():
+            self.worker.stop()
+        self.destroy()
+
+
+def main() -> None:
+    app = SyncApp()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

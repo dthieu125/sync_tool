@@ -1,0 +1,14 @@
+{
+  "source": "C:\\remote_data\\robot_output",
+  "destination": "Z:\\shared_data\\robot_output",
+  "delete": false,
+  "checksum": false,
+  "exclude": [
+    "*.tmp",
+    "*.lock",
+    "logs/debug/**"
+  ],
+  "retries": 3,
+  "retry_delay": 2,
+  "interval": null
+}
