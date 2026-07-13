@@ -93,3 +93,9 @@ Tool se chan cau hinh source/destination trung nhau hoac long nhau de giam rui r
 
 GUI tu luu setting vao `%APPDATA%\RemoteDataSync\settings.json` sau khi bam Start hoac dong app.
 Log duoc ghi vao `%APPDATA%\RemoteDataSync\logs\sync.log`.
+
+## Test
+
+```powershell
+python -m unittest discover -s tests
+```
