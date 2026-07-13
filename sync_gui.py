@@ -26,6 +26,66 @@ from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sy
 APP_TITLE = "Remote Data Sync"
 APP_VERSION = "1.1.0"
 APP_DIR_NAME = "RemoteDataSync"
+HELP_TEXT = """Remote Data Sync - Quick Help
+
+Basic workflow
+1. Choose Source: the fast local folder on the remote machine.
+2. Choose Destination: the network drive folder where other machines can read the data.
+3. Set Sync every: how often the app should sync while monitoring.
+4. Click Preview if you want to check what would happen without changing files.
+5. Click Start monitor to start automatic syncing.
+
+What each button does
+
+Start monitor
+Runs one real sync immediately, then keeps syncing again every configured interval until you stop it or close the app. New and changed files are copied to Destination.
+
+Preview
+Runs a dry-run. It shows which files would be copied or deleted in the log, but it does not change Source or Destination.
+
+Sync now
+Only works while monitoring is active. It runs the next sync immediately instead of waiting for the next scheduled interval.
+
+Stop
+Stops the monitor after the current sync operation finishes.
+
+Clear
+Clears the on-screen log only. The file log is not deleted.
+
+Browse
+Opens a folder picker for Source or Destination.
+
+Profile controls
+Save as: save the current settings as a new profile.
+Delete: remove the selected profile.
+Import: load a profile from a JSON file.
+Export: save the selected profile to a JSON file.
+
+Important options
+
+Delete files missing from source
+Makes Destination mirror Source. Files that exist only in Destination will be deleted. Use this carefully.
+
+Use checksum compare
+Compares file contents instead of only size and modified time. This is more accurate but can be slower on large folders.
+
+Start with Windows
+Starts this app automatically when the current Windows user logs in.
+
+Auto monitor on open
+Automatically starts monitoring when the app opens, using the selected profile.
+
+Stable wait
+Waits for a changed file to stay stable before copying it. This helps avoid copying Robot Framework output files while they are still being written.
+
+Exclude
+One pattern per line. Matching files or folders are skipped.
+
+Log and status
+The progress bar shows the current sync progress.
+The log shows copied, skipped, deleted, failed, preview, and error messages.
+The file log is stored at %APPDATA%\\RemoteDataSync\\logs\\sync.log.
+"""
 
 
 def get_app_data_dir() -> Path:
@@ -192,6 +252,7 @@ class SyncApp(tk.Tk):
             text="Sync local test output to a network drive until you close the app.",
             style="Subtle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Button(header, text="Help", command=self.show_help).grid(row=0, column=1, rowspan=2, sticky="e")
 
         settings = ttk.Frame(outer, style="Panel.TFrame", padding=16)
         settings.grid(row=1, column=0, sticky="ew", pady=(0, 14))
@@ -312,6 +373,45 @@ class SyncApp(tk.Tk):
         entry = ttk.Entry(parent, textvariable=variable)
         entry.grid(row=row, column=1, sticky="ew", padx=(0, 10), pady=(0, 10))
         ttk.Button(parent, text="Browse", command=command).grid(row=row, column=2, sticky="e", pady=(0, 10))
+
+    def show_help(self) -> None:
+        window = tk.Toplevel(self)
+        window.title("Help - Remote Data Sync")
+        window.geometry("720x640")
+        window.minsize(560, 420)
+        window.configure(bg="#f5f7fb")
+        window.transient(self)
+
+        container = ttk.Frame(window, padding=16)
+        container.pack(fill="both", expand=True)
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(1, weight=1)
+
+        ttk.Label(container, text="Help", style="Header.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 12))
+
+        text_frame = ttk.Frame(container, style="Panel.TFrame")
+        text_frame.grid(row=1, column=0, sticky="nsew")
+        text_frame.columnconfigure(0, weight=1)
+        text_frame.rowconfigure(0, weight=1)
+
+        help_text = tk.Text(
+            text_frame,
+            wrap="word",
+            bg="#ffffff",
+            fg="#182230",
+            relief="flat",
+            font=("Segoe UI", 10),
+            padx=12,
+            pady=12,
+        )
+        help_text.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=help_text.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        help_text.configure(yscrollcommand=scrollbar.set)
+        help_text.insert("1.0", HELP_TEXT)
+        help_text.configure(state="disabled")
+
+        ttk.Button(container, text="Close", command=window.destroy).grid(row=2, column=0, sticky="e", pady=(12, 0))
 
     def choose_source(self) -> None:
         path = filedialog.askdirectory(title="Choose source folder")
