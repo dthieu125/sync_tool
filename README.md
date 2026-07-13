@@ -85,4 +85,5 @@ python .\sync_tool.py --source "C:\remote_data\robot_output" --destination "Z:\s
 
 Tool copy qua file tam roi replace vao destination de giam rui ro file bi ghi do khi mang lag. Mac dinh no so sanh bang size va modified time voi sai so nho de phu hop voi o mang Windows.
 
-GUI tu luu setting vao `sync_gui_settings.json` sau khi bam Start hoac dong app.
+GUI tu luu setting vao `%APPDATA%\RemoteDataSync\settings.json` sau khi bam Start hoac dong app.
+Log duoc ghi vao `%APPDATA%\RemoteDataSync\logs\sync.log`.

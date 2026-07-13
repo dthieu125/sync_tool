@@ -9,6 +9,7 @@ Run with:
 from __future__ import annotations
 
 import json
+import os
 import queue
 import threading
 import time
@@ -21,7 +22,20 @@ from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sy
 
 
 APP_TITLE = "Remote Data Sync"
-SETTINGS_FILE = Path("sync_gui_settings.json")
+APP_DIR_NAME = "RemoteDataSync"
+
+
+def get_app_data_dir() -> Path:
+    base = os.getenv("APPDATA")
+    if base:
+        return Path(base) / APP_DIR_NAME
+    return Path.home() / f".{APP_DIR_NAME}"
+
+
+APP_DATA_DIR = get_app_data_dir()
+SETTINGS_FILE = APP_DATA_DIR / "settings.json"
+LOG_DIR = APP_DATA_DIR / "logs"
+LOG_FILE = LOG_DIR / "sync.log"
 
 
 class SyncWorker:
@@ -108,11 +122,21 @@ class SyncApp(tk.Tk):
         self.next_sync_var = tk.StringVar(value="Next sync: not scheduled")
 
         self.configure_style()
+        self.prepare_app_data()
         self.build_ui()
         self.load_settings()
         self.poll_event_queue()
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def prepare_app_data(self) -> None:
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 2 * 1024 * 1024:
+            backup = LOG_FILE.with_suffix(".log.1")
+            if backup.exists():
+                backup.unlink()
+            LOG_FILE.replace(backup)
 
     def configure_style(self) -> None:
         self.configure(bg="#f5f7fb")
@@ -252,6 +276,14 @@ class SyncApp(tk.Tk):
         self.log_text.insert("end", message + "\n")
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
+        self.write_file_log(message)
+
+    def write_file_log(self, message: str) -> None:
+        try:
+            with LOG_FILE.open("a", encoding="utf-8") as file:
+                file.write(message + "\n")
+        except OSError:
+            pass
 
     def clear_log(self) -> None:
         self.log_text.configure(state="normal")
