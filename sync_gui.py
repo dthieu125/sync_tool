@@ -8,6 +8,7 @@ Run with:
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 import queue
@@ -258,15 +259,17 @@ class SyncApp(tk.Tk):
 
         controls = ttk.Frame(outer)
         controls.grid(row=4, column=0, sticky="ew", pady=(12, 0))
-        controls.columnconfigure(3, weight=1)
+        controls.columnconfigure(4, weight=1)
 
         self.start_button = ttk.Button(controls, text="Start monitor", style="Primary.TButton", command=self.start_monitor)
         self.start_button.grid(row=0, column=0, sticky="w")
+        self.preview_button = ttk.Button(controls, text="Preview", command=self.preview_sync)
+        self.preview_button.grid(row=0, column=1, sticky="w", padx=(10, 0))
         self.sync_now_button = ttk.Button(controls, text="Sync now", command=self.sync_now, state="disabled")
-        self.sync_now_button.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        self.sync_now_button.grid(row=0, column=2, sticky="w", padx=(10, 0))
         self.stop_button = ttk.Button(controls, text="Stop", style="Danger.TButton", command=self.stop_monitor, state="disabled")
-        self.stop_button.grid(row=0, column=2, sticky="w", padx=(10, 0))
-        ttk.Label(controls, textvariable=self.status_var, style="Subtle.TLabel").grid(row=0, column=4, sticky="e")
+        self.stop_button.grid(row=0, column=3, sticky="w", padx=(10, 0))
+        ttk.Label(controls, textvariable=self.status_var, style="Subtle.TLabel").grid(row=0, column=5, sticky="e")
 
         log_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
         log_panel.grid(row=3, column=0, sticky="nsew")
@@ -458,6 +461,9 @@ class SyncApp(tk.Tk):
                 self.last_sync_var.set(f"Last sync: {payload}")
             elif event_type == "next_sync":
                 self.next_sync_var.set(f"Next sync: {payload}")
+            elif event_type == "preview_done":
+                self.preview_button.configure(state="normal")
+                self.status_var.set("Idle")
 
         if self.worker and not self.worker.is_alive() and self.stop_button["state"] == "normal":
             self.set_running(False)
@@ -568,6 +574,37 @@ class SyncApp(tk.Tk):
             self.worker.sync_now()
             self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Sync requested now."))
 
+    def preview_sync(self) -> None:
+        if self.worker and self.worker.is_alive():
+            messagebox.showinfo(APP_TITLE, "Stop monitor before running preview.")
+            return
+        try:
+            config = replace(self.build_config(), dry_run=True)
+        except ValueError as error:
+            messagebox.showerror(APP_TITLE, str(error))
+            return
+
+        self.preview_button.configure(state="disabled")
+        self.status_var.set("Previewing")
+
+        def run_preview() -> None:
+            try:
+                self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Preview started."))
+                stats = sync_once(config, logger=lambda message: self.event_queue.put(("log", message)))
+                self.event_queue.put(
+                    (
+                        "log",
+                        f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Preview done: "
+                        f"copy={stats.copied}, delete={stats.deleted}, skip={stats.skipped}",
+                    )
+                )
+            except Exception as error:
+                self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Preview failed: {error}"))
+            finally:
+                self.event_queue.put(("preview_done", ""))
+
+        threading.Thread(target=run_preview, name="preview-sync", daemon=True).start()
+
     def stop_monitor(self) -> None:
         if self.worker:
             self.worker.stop()
@@ -577,6 +614,7 @@ class SyncApp(tk.Tk):
     def set_running(self, running: bool) -> None:
         state = "disabled" if running else "normal"
         self.start_button.configure(state=state)
+        self.preview_button.configure(state=state)
         self.sync_now_button.configure(state="normal" if running else "disabled")
         self.stop_button.configure(state="normal" if running else "disabled")
         self.status_var.set("Monitoring" if running else "Idle")
