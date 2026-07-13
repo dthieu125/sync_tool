@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -36,6 +37,12 @@ APP_DATA_DIR = get_app_data_dir()
 SETTINGS_FILE = APP_DATA_DIR / "settings.json"
 LOG_DIR = APP_DATA_DIR / "logs"
 LOG_FILE = LOG_DIR / "sync.log"
+RUN_KEY_NAME = "RemoteDataSync"
+
+if sys.platform == "win32":
+    import winreg
+else:
+    winreg = None
 
 
 class SyncWorker:
@@ -119,6 +126,8 @@ class SyncApp(tk.Tk):
         self.stable_seconds_var = tk.StringVar(value="2")
         self.delete_var = tk.BooleanVar(value=False)
         self.checksum_var = tk.BooleanVar(value=False)
+        self.startup_var = tk.BooleanVar(value=False)
+        self.auto_monitor_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Idle")
         self.current_file_var = tk.StringVar(value="No sync has run yet")
         self.last_sync_var = tk.StringVar(value="Last sync: never")
@@ -129,6 +138,7 @@ class SyncApp(tk.Tk):
         self.build_ui()
         self.load_settings()
         self.poll_event_queue()
+        self.after(700, self.auto_start_monitor_if_enabled)
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -222,6 +232,8 @@ class SyncApp(tk.Tk):
         options.grid(row=5, column=1, sticky="w", pady=(12, 0))
         ttk.Checkbutton(options, text="Delete files missing from source", variable=self.delete_var).pack(side="left")
         ttk.Checkbutton(options, text="Use checksum compare", variable=self.checksum_var).pack(side="left", padx=(18, 0))
+        ttk.Checkbutton(options, text="Start with Windows", variable=self.startup_var).pack(side="left", padx=(18, 0))
+        ttk.Checkbutton(options, text="Auto monitor on open", variable=self.auto_monitor_var).pack(side="left", padx=(18, 0))
 
         ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=6, column=0, sticky="nw", pady=(12, 0))
         self.exclude_text = tk.Text(settings, height=4, wrap="none", relief="solid", borderwidth=1, font=("Consolas", 10))
@@ -315,6 +327,7 @@ class SyncApp(tk.Tk):
             "stable_seconds": self.stable_seconds_var.get().strip(),
             "delete": self.delete_var.get(),
             "checksum": self.checksum_var.get(),
+            "auto_monitor": self.auto_monitor_var.get(),
             "exclude": excludes,
         }
 
@@ -325,6 +338,7 @@ class SyncApp(tk.Tk):
         self.stable_seconds_var.set(str(data.get("stable_seconds", "2")))
         self.delete_var.set(bool(data.get("delete", False)))
         self.checksum_var.set(bool(data.get("checksum", False)))
+        self.auto_monitor_var.set(bool(data.get("auto_monitor", False)))
 
         excludes = data.get("exclude", ["*.tmp", "*.lock", "logs/debug/**"])
         self.exclude_text.delete("1.0", "end")
@@ -533,9 +547,20 @@ class SyncApp(tk.Tk):
                 return
 
         self.save_settings()
+        self.apply_startup_setting()
         self.worker = SyncWorker(config, self.event_queue)
         self.worker.start()
         self.set_running(True)
+
+    def auto_start_monitor_if_enabled(self) -> None:
+        if not self.auto_monitor_var.get():
+            return
+        try:
+            self.build_config()
+        except ValueError as error:
+            self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Auto monitor skipped: {error}"))
+            return
+        self.start_monitor()
 
     def sync_now(self) -> None:
         if self.worker and self.worker.is_alive():
@@ -558,6 +583,7 @@ class SyncApp(tk.Tk):
             self.next_sync_var.set("Next sync: not scheduled")
 
     def load_settings(self) -> None:
+        self.startup_var.set(self.is_startup_enabled())
         if not SETTINGS_FILE.exists():
             self.profiles["Default"] = self.get_form_settings()
             self.refresh_profile_combo()
@@ -584,8 +610,45 @@ class SyncApp(tk.Tk):
         data = {
             "current_profile": self.profile_var.get(),
             "profiles": self.profiles,
+            "start_with_windows": self.startup_var.get(),
         }
         SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.apply_startup_setting()
+
+    def is_startup_enabled(self) -> bool:
+        if winreg is None:
+            return False
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                winreg.QueryValueEx(key, RUN_KEY_NAME)
+            return True
+        except OSError:
+            return False
+
+    def startup_command(self) -> str:
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}"'
+        return f'"{sys.executable}" "{Path(__file__).resolve()}"'
+
+    def apply_startup_setting(self) -> None:
+        if winreg is None:
+            return
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Run",
+                0,
+                winreg.KEY_SET_VALUE,
+            ) as key:
+                if self.startup_var.get():
+                    winreg.SetValueEx(key, RUN_KEY_NAME, 0, winreg.REG_SZ, self.startup_command())
+                else:
+                    try:
+                        winreg.DeleteValue(key, RUN_KEY_NAME)
+                    except FileNotFoundError:
+                        pass
+        except OSError as error:
+            self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Startup setting failed: {error}"))
 
     def on_close(self) -> None:
         self.save_settings()

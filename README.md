@@ -14,6 +14,7 @@ Hoac double-click `run_gui.bat`.
 
 Trong GUI, chon `Source`, `Destination`, thiet lap `Sync every`, bam `Start monitor`. App se sync lap lai cho den khi bam `Stop` hoac dong cua so.
 Co the luu nhieu profile, import/export profile JSON, va bam `Sync now` de sync ngay lap tuc khi monitor dang chay.
+Co the bat `Start with Windows` va `Auto monitor on open` de may remote tu dong sync sau khi dang nhap.
 
 Build GUI thanh file exe:
 
