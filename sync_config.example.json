@@ -10,5 +10,6 @@
   ],
   "retries": 3,
   "retry_delay": 2,
-  "interval": null
+  "interval": null,
+  "stable_seconds": 2
 }

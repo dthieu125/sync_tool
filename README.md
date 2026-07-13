@@ -80,10 +80,12 @@ python .\sync_tool.py --source "C:\remote_data\robot_output" --destination "Z:\s
 - `--exclude "*.tmp"`: bo qua file hoac thu muc theo glob pattern, co the dung nhieu lan.
 - `--interval 60`: chay lap lai sau moi 60 giay.
 - `--retries 5 --retry-delay 3`: tang retry khi o mang hay chap chon.
+- `--stable-seconds 2`: doi file on dinh truoc khi copy de tranh file dang duoc Robot Framework ghi do.
 
 ## Ghi chu
 
 Tool copy qua file tam roi replace vao destination de giam rui ro file bi ghi do khi mang lag. Mac dinh no so sanh bang size va modified time voi sai so nho de phu hop voi o mang Windows.
+Tool se chan cau hinh source/destination trung nhau hoac long nhau de giam rui ro sync nham.
 
 GUI tu luu setting vao `%APPDATA%\RemoteDataSync\settings.json` sau khi bam Start hoac dong app.
 Log duoc ghi vao `%APPDATA%\RemoteDataSync\logs\sync.log`.

@@ -48,6 +48,7 @@ class SyncConfig:
     retries: int
     retry_delay: float
     interval: float | None
+    stable_seconds: float = 0.0
 
 
 @dataclass
@@ -117,6 +118,37 @@ def files_match(source: Path, destination: Path, use_checksum: bool) -> bool:
     # Windows and network filesystems can round timestamps differently. A small
     # tolerance avoids unnecessary copies when only timestamp precision differs.
     return abs(source_stat.st_mtime - destination_stat.st_mtime) <= 2
+
+
+def is_relative_to(path: Path, parent: Path) -> bool:
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def validate_sync_roots(source: Path, destination: Path) -> None:
+    source_root = source.resolve()
+    destination_root = destination.resolve()
+
+    if source_root == destination_root:
+        raise ValueError("Source and destination must be different folders.")
+    if is_relative_to(source_root, destination_root):
+        raise ValueError("Source must not be inside destination.")
+    if is_relative_to(destination_root, source_root):
+        raise ValueError("Destination must not be inside source.")
+
+
+def wait_for_stable_file(path: Path, stable_seconds: float) -> None:
+    if stable_seconds <= 0:
+        return
+
+    first = path.stat()
+    time.sleep(stable_seconds)
+    second = path.stat()
+    if first.st_size != second.st_size or first.st_mtime != second.st_mtime:
+        raise OSError(f"File is still changing: {path}")
 
 
 def walk_source_files(source_root: Path, excludes: Iterable[str]) -> Iterable[tuple[Path, Path]]:
@@ -235,6 +267,7 @@ def sync_once(
 
     if not source_root.exists() or not source_root.is_dir():
         raise ValueError(f"Source does not exist or is not a directory: {source_root}")
+    validate_sync_roots(source_root, destination_root)
 
     if not config.dry_run:
         destination_root.mkdir(parents=True, exist_ok=True)
@@ -263,6 +296,7 @@ def sync_once(
                 stats.skipped += 1
                 continue
 
+            wait_for_stable_file(source_file, config.stable_seconds)
             stats.bytes_copied += copy_file(source_file, destination_file, config, logger)
             stats.copied += 1
         except OSError as error:
@@ -327,6 +361,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--retries", type=int, default=3, help="Retry count for network file operations.")
     parser.add_argument("--retry-delay", type=float, default=2.0, help="Seconds between retries.")
     parser.add_argument(
+        "--stable-seconds",
+        type=float,
+        default=0.0,
+        help="Wait N seconds and skip files that are still changing.",
+    )
+    parser.add_argument(
         "--interval",
         type=float,
         help="Run continuously every N seconds. Omit this to sync once and exit.",
@@ -359,6 +399,7 @@ def build_config(args: argparse.Namespace) -> SyncConfig:
         retries=int(file_config.get("retries", args.retries)),
         retry_delay=float(file_config.get("retry_delay", args.retry_delay)),
         interval=args.interval if args.interval is not None else file_config.get("interval"),
+        stable_seconds=float(file_config.get("stable_seconds", args.stable_seconds)),
     )
 
 

@@ -114,6 +114,7 @@ class SyncApp(tk.Tk):
         self.source_var = tk.StringVar()
         self.destination_var = tk.StringVar()
         self.interval_var = tk.StringVar(value="60")
+        self.stable_seconds_var = tk.StringVar(value="2")
         self.delete_var = tk.BooleanVar(value=False)
         self.checksum_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Idle")
@@ -187,14 +188,30 @@ class SyncApp(tk.Tk):
         interval_spin.pack(side="left")
         ttk.Label(interval_frame, text="seconds", style="Panel.TLabel").pack(side="left", padx=(8, 0))
 
+        ttk.Label(settings, text="Stable wait", style="Panel.TLabel").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        stable_frame = ttk.Frame(settings, style="Panel.TFrame")
+        stable_frame.grid(row=3, column=1, sticky="w", pady=(10, 0))
+        stable_spin = ttk.Spinbox(
+            stable_frame,
+            from_=0,
+            to=60,
+            increment=1,
+            textvariable=self.stable_seconds_var,
+            width=10,
+        )
+        stable_spin.pack(side="left")
+        ttk.Label(stable_frame, text="seconds before copying changed files", style="Panel.TLabel").pack(
+            side="left", padx=(8, 0)
+        )
+
         options = ttk.Frame(settings, style="Panel.TFrame")
-        options.grid(row=3, column=1, sticky="w", pady=(12, 0))
+        options.grid(row=4, column=1, sticky="w", pady=(12, 0))
         ttk.Checkbutton(options, text="Delete files missing from source", variable=self.delete_var).pack(side="left")
         ttk.Checkbutton(options, text="Use checksum compare", variable=self.checksum_var).pack(side="left", padx=(18, 0))
 
-        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=4, column=0, sticky="nw", pady=(12, 0))
+        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=5, column=0, sticky="nw", pady=(12, 0))
         self.exclude_text = tk.Text(settings, height=4, wrap="none", relief="solid", borderwidth=1, font=("Consolas", 10))
-        self.exclude_text.grid(row=4, column=1, sticky="ew", pady=(12, 0))
+        self.exclude_text.grid(row=5, column=1, sticky="ew", pady=(12, 0))
         self.exclude_text.insert("1.0", "*.tmp\n*.lock\nlogs/debug/**")
 
         progress_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
@@ -349,6 +366,12 @@ class SyncApp(tk.Tk):
             raise ValueError("Sync interval must be a number.") from error
         if interval < 5:
             raise ValueError("Sync interval must be at least 5 seconds.")
+        try:
+            stable_seconds = float(self.stable_seconds_var.get())
+        except ValueError as error:
+            raise ValueError("Stable wait must be a number.") from error
+        if stable_seconds < 0:
+            raise ValueError("Stable wait must be zero or greater.")
 
         excludes = tuple(
             line.strip()
@@ -366,6 +389,7 @@ class SyncApp(tk.Tk):
             retries=3,
             retry_delay=2.0,
             interval=interval,
+            stable_seconds=stable_seconds,
         )
 
     def start_monitor(self) -> None:
@@ -377,6 +401,14 @@ class SyncApp(tk.Tk):
         except ValueError as error:
             messagebox.showerror(APP_TITLE, str(error))
             return
+
+        if config.delete:
+            confirmed = messagebox.askyesno(
+                APP_TITLE,
+                "Delete mode is enabled.\n\nFiles in destination that do not exist in source will be deleted. Continue?",
+            )
+            if not confirmed:
+                return
 
         self.save_settings()
         self.worker = SyncWorker(config, self.event_queue)
@@ -414,6 +446,7 @@ class SyncApp(tk.Tk):
         self.source_var.set(data.get("source", ""))
         self.destination_var.set(data.get("destination", ""))
         self.interval_var.set(str(data.get("interval", "60")))
+        self.stable_seconds_var.set(str(data.get("stable_seconds", "2")))
         self.delete_var.set(bool(data.get("delete", False)))
         self.checksum_var.set(bool(data.get("checksum", False)))
 
@@ -432,6 +465,7 @@ class SyncApp(tk.Tk):
             "source": self.source_var.get().strip(),
             "destination": self.destination_var.get().strip(),
             "interval": self.interval_var.get().strip(),
+            "stable_seconds": self.stable_seconds_var.get().strip(),
             "delete": self.delete_var.get(),
             "checksum": self.checksum_var.get(),
             "exclude": excludes,
