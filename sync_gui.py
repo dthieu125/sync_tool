@@ -26,7 +26,7 @@ from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sy
 APP_TITLE = "Remote Data Sync"
 APP_VERSION = "1.1.0"
 APP_DIR_NAME = "RemoteDataSync"
-COLORS = {
+LIGHT_COLORS = {
     "app_bg": "#f5f7fb",
     "panel_bg": "#ffffff",
     "text": "#182230",
@@ -51,14 +51,53 @@ COLORS = {
     "badge_running_text": "#166534",
     "badge_error_bg": "#fee2e2",
     "badge_error_text": "#991b1b",
+    "input_bg": "#ffffff",
+    "log_bg": "#0f172a",
+    "log_fg": "#dbeafe",
+    "progress_track": "#edf2f7",
 }
-BUTTON_STYLES = {
-    "primary": {"bg": COLORS["primary"], "hover": COLORS["primary_hover"], "fg": "#ffffff"},
-    "secondary": {"bg": COLORS["secondary"], "hover": COLORS["secondary_hover"], "fg": COLORS["secondary_text"]},
-    "danger": {"bg": COLORS["danger"], "hover": COLORS["danger_hover"], "fg": "#ffffff"},
-    "success": {"bg": COLORS["success"], "hover": COLORS["success_hover"], "fg": "#ffffff"},
-    "warning": {"bg": COLORS["warning"], "hover": COLORS["warning_hover"], "fg": "#ffffff"},
+DARK_COLORS = {
+    "app_bg": "#0f172a",
+    "panel_bg": "#111827",
+    "text": "#f8fafc",
+    "muted": "#94a3b8",
+    "border": "#334155",
+    "primary": "#3b82f6",
+    "primary_hover": "#2563eb",
+    "secondary": "#1f2937",
+    "secondary_hover": "#334155",
+    "secondary_text": "#e5e7eb",
+    "danger": "#ef4444",
+    "danger_hover": "#dc2626",
+    "success": "#22c55e",
+    "success_hover": "#16a34a",
+    "warning": "#f59e0b",
+    "warning_hover": "#d97706",
+    "disabled_bg": "#1e293b",
+    "disabled_text": "#64748b",
+    "badge_idle_bg": "#1e293b",
+    "badge_idle_text": "#c7d2fe",
+    "badge_running_bg": "#052e16",
+    "badge_running_text": "#86efac",
+    "badge_error_bg": "#450a0a",
+    "badge_error_text": "#fecaca",
+    "input_bg": "#0b1220",
+    "log_bg": "#020617",
+    "log_fg": "#bfdbfe",
+    "progress_track": "#1e293b",
 }
+COLORS = LIGHT_COLORS.copy()
+
+
+def button_palette(variant: str) -> dict[str, str]:
+    palettes = {
+        "primary": {"bg": COLORS["primary"], "hover": COLORS["primary_hover"], "fg": "#ffffff"},
+        "secondary": {"bg": COLORS["secondary"], "hover": COLORS["secondary_hover"], "fg": COLORS["secondary_text"]},
+        "danger": {"bg": COLORS["danger"], "hover": COLORS["danger_hover"], "fg": "#ffffff"},
+        "success": {"bg": COLORS["success"], "hover": COLORS["success_hover"], "fg": "#ffffff"},
+        "warning": {"bg": COLORS["warning"], "hover": COLORS["warning_hover"], "fg": "#ffffff"},
+    }
+    return palettes[variant]
 HELP_TEXT = """Remote Data Sync - Quick Help
 
 Basic workflow
@@ -104,6 +143,9 @@ Compares file contents instead of only size and modified time. This is more accu
 
 Start with Windows
 Starts this app automatically when the current Windows user logs in.
+
+Dark mode
+Switches the app between light and dark appearance. The choice is saved automatically.
 
 Auto monitor on open
 Automatically starts monitoring when the app opens, using the selected profile.
@@ -218,6 +260,7 @@ class SyncApp(tk.Tk):
         self.event_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.worker: SyncWorker | None = None
         self.profiles: dict[str, dict] = {}
+        self.buttons: list[tk.Button] = []
 
         self.profile_var = tk.StringVar(value="Default")
         self.source_var = tk.StringVar()
@@ -228,7 +271,9 @@ class SyncApp(tk.Tk):
         self.checksum_var = tk.BooleanVar(value=False)
         self.startup_var = tk.BooleanVar(value=False)
         self.auto_monitor_var = tk.BooleanVar(value=False)
+        self.dark_mode_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Idle")
+        self.status_kind = "idle"
         self.current_file_var = tk.StringVar(value="No sync has run yet")
         self.last_sync_var = tk.StringVar(value="Last sync: never")
         self.next_sync_var = tk.StringVar(value="Next sync: not scheduled")
@@ -237,6 +282,7 @@ class SyncApp(tk.Tk):
         self.prepare_app_data()
         self.build_ui()
         self.load_settings()
+        self.apply_theme()
         self.poll_event_queue()
         self.after(700, self.auto_start_monitor_if_enabled)
 
@@ -261,12 +307,15 @@ class SyncApp(tk.Tk):
         style.configure("Header.TLabel", background=COLORS["app_bg"], foreground=COLORS["text"], font=("Segoe UI", 18, "bold"))
         style.configure("Section.TLabel", background=COLORS["panel_bg"], foreground=COLORS["text"], font=("Segoe UI", 11, "bold"))
         style.configure("Subtle.TLabel", background=COLORS["app_bg"], foreground=COLORS["muted"])
-        style.configure("Panel.TLabel", background=COLORS["panel_bg"], foreground="#344054")
+        style.configure("Panel.TLabel", background=COLORS["panel_bg"], foreground=COLORS["secondary_text"])
+        style.configure("Theme.TCheckbutton", background=COLORS["app_bg"], foreground=COLORS["muted"])
+        style.map("Theme.TCheckbutton", background=[("active", COLORS["app_bg"])], foreground=[("active", COLORS["text"])])
         style.configure("Status.TLabel", background=COLORS["panel_bg"], foreground="#175cd3", font=("Segoe UI", 10, "bold"))
-        style.configure("TCheckbutton", background=COLORS["panel_bg"])
-        style.configure("TEntry", fieldbackground="#ffffff", bordercolor=COLORS["border"], lightcolor=COLORS["border"], darkcolor=COLORS["border"])
-        style.configure("TCombobox", fieldbackground="#ffffff", bordercolor=COLORS["border"], lightcolor=COLORS["border"], darkcolor=COLORS["border"])
-        style.configure("Horizontal.TProgressbar", troughcolor="#edf2f7", background=COLORS["primary"], bordercolor="#edf2f7", lightcolor=COLORS["primary"], darkcolor=COLORS["primary"])
+        style.configure("TCheckbutton", background=COLORS["panel_bg"], foreground=COLORS["secondary_text"])
+        style.map("TCheckbutton", background=[("active", COLORS["panel_bg"])], foreground=[("active", COLORS["text"])])
+        style.configure("TEntry", fieldbackground=COLORS["input_bg"], foreground=COLORS["text"], bordercolor=COLORS["border"], lightcolor=COLORS["border"], darkcolor=COLORS["border"])
+        style.configure("TCombobox", fieldbackground=COLORS["input_bg"], foreground=COLORS["text"], bordercolor=COLORS["border"], lightcolor=COLORS["border"], darkcolor=COLORS["border"])
+        style.configure("Horizontal.TProgressbar", troughcolor=COLORS["progress_track"], background=COLORS["primary"], bordercolor=COLORS["progress_track"], lightcolor=COLORS["primary"], darkcolor=COLORS["primary"])
 
     def make_button(
         self,
@@ -277,7 +326,7 @@ class SyncApp(tk.Tk):
         state: str = "normal",
         width: int | None = None,
     ) -> tk.Button:
-        colors = BUTTON_STYLES[variant]
+        colors = button_palette(variant)
         button = tk.Button(
             parent,
             text=text,
@@ -305,6 +354,7 @@ class SyncApp(tk.Tk):
         button.bind("<Enter>", lambda _event, item=button: self.on_button_hover(item, True))
         button.bind("<Leave>", lambda _event, item=button: self.on_button_hover(item, False))
         self.set_button_state(button, state)
+        self.buttons.append(button)
         return button
 
     def on_button_hover(self, button: tk.Button, hovering: bool) -> None:
@@ -318,6 +368,66 @@ class SyncApp(tk.Tk):
             button.configure(bg=COLORS["disabled_bg"], fg=COLORS["disabled_text"], cursor="arrow")
             return
         button.configure(bg=button._normal_bg, fg=button._normal_fg, cursor="hand2")
+
+    def refresh_button_theme(self, button: tk.Button) -> None:
+        colors = button_palette(button._variant)
+        button._normal_bg = colors["bg"]
+        button._hover_bg = colors["hover"]
+        button._normal_fg = colors["fg"]
+        button.configure(
+            activebackground=colors["hover"],
+            activeforeground=colors["fg"],
+            disabledforeground=COLORS["disabled_text"],
+            highlightbackground=COLORS["border"] if button._variant == "secondary" else colors["bg"],
+            highlightcolor=COLORS["border"] if button._variant == "secondary" else colors["bg"],
+        )
+        self.set_button_state(button, str(button["state"]))
+
+    def toggle_dark_mode(self) -> None:
+        self.apply_theme()
+        self.save_settings()
+
+    def apply_theme(self) -> None:
+        COLORS.clear()
+        COLORS.update(DARK_COLORS if self.dark_mode_var.get() else LIGHT_COLORS)
+        self.configure_style()
+        self.apply_theme_to_widget(self)
+        for button in self.buttons:
+            self.refresh_button_theme(button)
+        if hasattr(self, "exclude_text"):
+            self.exclude_text.configure(
+                bg=COLORS["input_bg"],
+                fg=COLORS["text"],
+                insertbackground=COLORS["text"],
+                highlightbackground=COLORS["border"],
+                highlightcolor=COLORS["primary"],
+            )
+        if hasattr(self, "log_text"):
+            self.log_text.configure(
+                bg=COLORS["log_bg"],
+                fg=COLORS["log_fg"],
+                insertbackground=COLORS["log_fg"],
+            )
+        self.set_status(self.status_var.get(), self.status_kind)
+
+    def apply_theme_to_widget(self, widget: tk.Widget) -> None:
+        if isinstance(widget, tk.Toplevel):
+            widget.configure(bg=COLORS["app_bg"])
+        elif isinstance(widget, tk.Label):
+            current_bg = str(widget.cget("bg"))
+            badge_backgrounds = {
+                LIGHT_COLORS["badge_idle_bg"],
+                LIGHT_COLORS["badge_running_bg"],
+                LIGHT_COLORS["badge_error_bg"],
+                DARK_COLORS["badge_idle_bg"],
+                DARK_COLORS["badge_running_bg"],
+                DARK_COLORS["badge_error_bg"],
+            }
+            if current_bg not in badge_backgrounds:
+                widget.configure(bg=COLORS["app_bg"], fg=COLORS["text"])
+
+        for child in widget.winfo_children():
+            self.apply_theme_to_widget(child)
 
     def build_ui(self) -> None:
         outer = ttk.Frame(self, padding=20)
@@ -335,7 +445,14 @@ class SyncApp(tk.Tk):
             text="Sync local test output to a network drive until you close the app.",
             style="Subtle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.make_button(header, "Help", self.show_help, "secondary").grid(row=0, column=1, rowspan=2, sticky="e")
+        ttk.Checkbutton(
+            header,
+            text="Dark mode",
+            variable=self.dark_mode_var,
+            command=self.toggle_dark_mode,
+            style="Theme.TCheckbutton",
+        ).grid(row=0, column=1, rowspan=2, sticky="e", padx=(0, 14))
+        self.make_button(header, "Help", self.show_help, "secondary").grid(row=0, column=2, rowspan=2, sticky="e")
 
         settings = ttk.Frame(outer, style="Panel.TFrame", padding=16)
         settings.grid(row=1, column=0, sticky="ew", pady=(0, 14))
@@ -397,7 +514,7 @@ class SyncApp(tk.Tk):
             highlightthickness=1,
             highlightbackground=COLORS["border"],
             highlightcolor=COLORS["primary"],
-            bg="#ffffff",
+            bg=COLORS["input_bg"],
             fg=COLORS["text"],
             insertbackground=COLORS["text"],
             font=("Consolas", 10),
@@ -466,9 +583,9 @@ class SyncApp(tk.Tk):
             log_frame,
             wrap="word",
             state="disabled",
-            bg="#0f172a",
-            fg="#dbeafe",
-            insertbackground="#dbeafe",
+            bg=COLORS["log_bg"],
+            fg=COLORS["log_fg"],
+            insertbackground=COLORS["log_fg"],
             relief="flat",
             font=("Consolas", 10),
         )
@@ -506,8 +623,9 @@ class SyncApp(tk.Tk):
         help_text = tk.Text(
             text_frame,
             wrap="word",
-            bg="#ffffff",
+            bg=COLORS["panel_bg"],
             fg=COLORS["text"],
+            insertbackground=COLORS["text"],
             relief="flat",
             font=("Segoe UI", 10),
             padx=12,
@@ -840,6 +958,7 @@ class SyncApp(tk.Tk):
 
     def set_status(self, text: str, kind: str) -> None:
         self.status_var.set(text)
+        self.status_kind = kind
         if not hasattr(self, "status_badge"):
             return
         if kind == "running":
@@ -862,6 +981,7 @@ class SyncApp(tk.Tk):
             self.refresh_profile_combo()
             return
 
+        self.dark_mode_var.set(bool(data.get("dark_mode", False)))
         if isinstance(data.get("profiles"), dict):
             self.profiles = data["profiles"]
             self.profile_var.set(str(data.get("current_profile", "Default")))
@@ -878,6 +998,7 @@ class SyncApp(tk.Tk):
             "current_profile": self.profile_var.get(),
             "profiles": self.profiles,
             "start_with_windows": self.startup_var.get(),
+            "dark_mode": self.dark_mode_var.get(),
         }
         SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
         self.apply_startup_setting()
