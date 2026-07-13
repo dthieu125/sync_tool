@@ -26,6 +26,39 @@ from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sy
 APP_TITLE = "Remote Data Sync"
 APP_VERSION = "1.1.0"
 APP_DIR_NAME = "RemoteDataSync"
+COLORS = {
+    "app_bg": "#f5f7fb",
+    "panel_bg": "#ffffff",
+    "text": "#182230",
+    "muted": "#667085",
+    "border": "#d0d5dd",
+    "primary": "#2563eb",
+    "primary_hover": "#1d4ed8",
+    "secondary": "#ffffff",
+    "secondary_hover": "#f2f4f7",
+    "secondary_text": "#344054",
+    "danger": "#dc2626",
+    "danger_hover": "#b91c1c",
+    "success": "#16a34a",
+    "success_hover": "#15803d",
+    "warning": "#f59e0b",
+    "warning_hover": "#d97706",
+    "disabled_bg": "#e4e7ec",
+    "disabled_text": "#98a2b3",
+    "badge_idle_bg": "#eef2ff",
+    "badge_idle_text": "#3730a3",
+    "badge_running_bg": "#dcfce7",
+    "badge_running_text": "#166534",
+    "badge_error_bg": "#fee2e2",
+    "badge_error_text": "#991b1b",
+}
+BUTTON_STYLES = {
+    "primary": {"bg": COLORS["primary"], "hover": COLORS["primary_hover"], "fg": "#ffffff"},
+    "secondary": {"bg": COLORS["secondary"], "hover": COLORS["secondary_hover"], "fg": COLORS["secondary_text"]},
+    "danger": {"bg": COLORS["danger"], "hover": COLORS["danger_hover"], "fg": "#ffffff"},
+    "success": {"bg": COLORS["success"], "hover": COLORS["success_hover"], "fg": "#ffffff"},
+    "warning": {"bg": COLORS["warning"], "hover": COLORS["warning_hover"], "fg": "#ffffff"},
+}
 HELP_TEXT = """Remote Data Sync - Quick Help
 
 Basic workflow
@@ -159,7 +192,7 @@ class SyncWorker:
                     "Done: "
                     f"copied={stats.copied}, skipped={stats.skipped}, "
                     f"deleted={stats.deleted}, failed={stats.failed}, "
-                        f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
+                    f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
                 )
                 self.event_queue.put(("last_sync", time.strftime("%Y-%m-%d %H:%M:%S")))
             except Exception as error:
@@ -179,8 +212,8 @@ class SyncApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(f"{APP_TITLE} {APP_VERSION}")
-        self.geometry("920x640")
-        self.minsize(780, 560)
+        self.geometry("1060x720")
+        self.minsize(920, 620)
 
         self.event_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.worker: SyncWorker | None = None
@@ -219,22 +252,72 @@ class SyncApp(tk.Tk):
             LOG_FILE.replace(backup)
 
     def configure_style(self) -> None:
-        self.configure(bg="#f5f7fb")
+        self.configure(bg=COLORS["app_bg"])
         style = ttk.Style(self)
         style.theme_use("clam")
         style.configure(".", font=("Segoe UI", 10))
-        style.configure("TFrame", background="#f5f7fb")
-        style.configure("Panel.TFrame", background="#ffffff", relief="flat")
-        style.configure("Header.TLabel", background="#f5f7fb", foreground="#182230", font=("Segoe UI", 18, "bold"))
-        style.configure("Subtle.TLabel", background="#f5f7fb", foreground="#667085")
-        style.configure("Panel.TLabel", background="#ffffff", foreground="#344054")
-        style.configure("Status.TLabel", background="#ffffff", foreground="#175cd3", font=("Segoe UI", 10, "bold"))
-        style.configure("TButton", padding=(12, 7))
-        style.configure("Primary.TButton", background="#2563eb", foreground="#ffffff")
-        style.map("Primary.TButton", background=[("active", "#1d4ed8"), ("disabled", "#98a2b3")])
-        style.configure("Danger.TButton", background="#dc2626", foreground="#ffffff")
-        style.map("Danger.TButton", background=[("active", "#b91c1c"), ("disabled", "#98a2b3")])
-        style.configure("TCheckbutton", background="#ffffff")
+        style.configure("TFrame", background=COLORS["app_bg"])
+        style.configure("Panel.TFrame", background=COLORS["panel_bg"], relief="flat")
+        style.configure("Header.TLabel", background=COLORS["app_bg"], foreground=COLORS["text"], font=("Segoe UI", 18, "bold"))
+        style.configure("Section.TLabel", background=COLORS["panel_bg"], foreground=COLORS["text"], font=("Segoe UI", 11, "bold"))
+        style.configure("Subtle.TLabel", background=COLORS["app_bg"], foreground=COLORS["muted"])
+        style.configure("Panel.TLabel", background=COLORS["panel_bg"], foreground="#344054")
+        style.configure("Status.TLabel", background=COLORS["panel_bg"], foreground="#175cd3", font=("Segoe UI", 10, "bold"))
+        style.configure("TCheckbutton", background=COLORS["panel_bg"])
+        style.configure("TEntry", fieldbackground="#ffffff", bordercolor=COLORS["border"], lightcolor=COLORS["border"], darkcolor=COLORS["border"])
+        style.configure("TCombobox", fieldbackground="#ffffff", bordercolor=COLORS["border"], lightcolor=COLORS["border"], darkcolor=COLORS["border"])
+        style.configure("Horizontal.TProgressbar", troughcolor="#edf2f7", background=COLORS["primary"], bordercolor="#edf2f7", lightcolor=COLORS["primary"], darkcolor=COLORS["primary"])
+
+    def make_button(
+        self,
+        parent,
+        text: str,
+        command,
+        variant: str = "secondary",
+        state: str = "normal",
+        width: int | None = None,
+    ) -> tk.Button:
+        colors = BUTTON_STYLES[variant]
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=colors["bg"],
+            fg=colors["fg"],
+            activebackground=colors["hover"],
+            activeforeground=colors["fg"],
+            disabledforeground=COLORS["disabled_text"],
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=COLORS["border"] if variant == "secondary" else colors["bg"],
+            highlightcolor=COLORS["border"] if variant == "secondary" else colors["bg"],
+            padx=14,
+            pady=7,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+            width=width or 0,
+        )
+        button._normal_bg = colors["bg"]
+        button._hover_bg = colors["hover"]
+        button._normal_fg = colors["fg"]
+        button._variant = variant
+        button.bind("<Enter>", lambda _event, item=button: self.on_button_hover(item, True))
+        button.bind("<Leave>", lambda _event, item=button: self.on_button_hover(item, False))
+        self.set_button_state(button, state)
+        return button
+
+    def on_button_hover(self, button: tk.Button, hovering: bool) -> None:
+        if str(button["state"]) != "normal":
+            return
+        button.configure(bg=button._hover_bg if hovering else button._normal_bg)
+
+    def set_button_state(self, button: tk.Button, state: str) -> None:
+        button.configure(state=state)
+        if state == "disabled":
+            button.configure(bg=COLORS["disabled_bg"], fg=COLORS["disabled_text"], cursor="arrow")
+            return
+        button.configure(bg=button._normal_bg, fg=button._normal_fg, cursor="hand2")
 
     def build_ui(self) -> None:
         outer = ttk.Frame(self, padding=20)
@@ -252,37 +335,38 @@ class SyncApp(tk.Tk):
             text="Sync local test output to a network drive until you close the app.",
             style="Subtle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
-        ttk.Button(header, text="Help", command=self.show_help).grid(row=0, column=1, rowspan=2, sticky="e")
+        self.make_button(header, "Help", self.show_help, "secondary").grid(row=0, column=1, rowspan=2, sticky="e")
 
         settings = ttk.Frame(outer, style="Panel.TFrame", padding=16)
         settings.grid(row=1, column=0, sticky="ew", pady=(0, 14))
         settings.columnconfigure(1, weight=1)
 
-        ttk.Label(settings, text="Profile", style="Panel.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
+        ttk.Label(settings, text="Settings", style="Section.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
+        ttk.Label(settings, text="Profile", style="Panel.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 10))
         profile_frame = ttk.Frame(settings, style="Panel.TFrame")
-        profile_frame.grid(row=0, column=1, sticky="ew", pady=(0, 10))
+        profile_frame.grid(row=1, column=1, sticky="ew", pady=(0, 10))
         profile_frame.columnconfigure(0, weight=1)
         self.profile_combo = ttk.Combobox(profile_frame, textvariable=self.profile_var, state="readonly")
         self.profile_combo.grid(row=0, column=0, sticky="ew")
         self.profile_combo.bind("<<ComboboxSelected>>", self.on_profile_selected)
-        ttk.Button(profile_frame, text="Save as", command=self.save_profile_as).grid(row=0, column=1, padx=(8, 0))
-        ttk.Button(profile_frame, text="Delete", command=self.delete_profile).grid(row=0, column=2, padx=(8, 0))
-        ttk.Button(profile_frame, text="Import", command=self.import_profile).grid(row=0, column=3, padx=(8, 0))
-        ttk.Button(profile_frame, text="Export", command=self.export_profile).grid(row=0, column=4, padx=(8, 0))
+        self.make_button(profile_frame, "Save as", self.save_profile_as, "secondary").grid(row=0, column=1, padx=(8, 0))
+        self.make_button(profile_frame, "Delete", self.delete_profile, "danger").grid(row=0, column=2, padx=(8, 0))
+        self.make_button(profile_frame, "Import", self.import_profile, "secondary").grid(row=0, column=3, padx=(8, 0))
+        self.make_button(profile_frame, "Export", self.export_profile, "secondary").grid(row=0, column=4, padx=(8, 0))
 
-        self.add_path_row(settings, 1, "Source", self.source_var, self.choose_source)
-        self.add_path_row(settings, 2, "Destination", self.destination_var, self.choose_destination)
+        self.add_path_row(settings, 2, "Source", self.source_var, self.choose_source)
+        self.add_path_row(settings, 3, "Destination", self.destination_var, self.choose_destination)
 
-        ttk.Label(settings, text="Sync every", style="Panel.TLabel").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(settings, text="Sync every", style="Panel.TLabel").grid(row=4, column=0, sticky="w", pady=(10, 0))
         interval_frame = ttk.Frame(settings, style="Panel.TFrame")
-        interval_frame.grid(row=3, column=1, sticky="w", pady=(10, 0))
+        interval_frame.grid(row=4, column=1, sticky="w", pady=(10, 0))
         interval_spin = ttk.Spinbox(interval_frame, from_=5, to=86400, increment=5, textvariable=self.interval_var, width=10)
         interval_spin.pack(side="left")
         ttk.Label(interval_frame, text="seconds", style="Panel.TLabel").pack(side="left", padx=(8, 0))
 
-        ttk.Label(settings, text="Stable wait", style="Panel.TLabel").grid(row=4, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(settings, text="Stable wait", style="Panel.TLabel").grid(row=5, column=0, sticky="w", pady=(10, 0))
         stable_frame = ttk.Frame(settings, style="Panel.TFrame")
-        stable_frame.grid(row=4, column=1, sticky="w", pady=(10, 0))
+        stable_frame.grid(row=5, column=1, sticky="w", pady=(10, 0))
         stable_spin = ttk.Spinbox(
             stable_frame,
             from_=0,
@@ -297,28 +381,44 @@ class SyncApp(tk.Tk):
         )
 
         options = ttk.Frame(settings, style="Panel.TFrame")
-        options.grid(row=5, column=1, sticky="w", pady=(12, 0))
+        options.grid(row=6, column=1, sticky="w", pady=(12, 0))
         ttk.Checkbutton(options, text="Delete files missing from source", variable=self.delete_var).pack(side="left")
         ttk.Checkbutton(options, text="Use checksum compare", variable=self.checksum_var).pack(side="left", padx=(18, 0))
         ttk.Checkbutton(options, text="Start with Windows", variable=self.startup_var).pack(side="left", padx=(18, 0))
         ttk.Checkbutton(options, text="Auto monitor on open", variable=self.auto_monitor_var).pack(side="left", padx=(18, 0))
 
-        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=6, column=0, sticky="nw", pady=(12, 0))
-        self.exclude_text = tk.Text(settings, height=4, wrap="none", relief="solid", borderwidth=1, font=("Consolas", 10))
-        self.exclude_text.grid(row=6, column=1, sticky="ew", pady=(12, 0))
+        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=7, column=0, sticky="nw", pady=(12, 0))
+        self.exclude_text = tk.Text(
+            settings,
+            height=4,
+            wrap="none",
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            highlightcolor=COLORS["primary"],
+            bg="#ffffff",
+            fg=COLORS["text"],
+            insertbackground=COLORS["text"],
+            font=("Consolas", 10),
+            padx=8,
+            pady=8,
+        )
+        self.exclude_text.grid(row=7, column=1, sticky="ew", pady=(12, 0))
         self.exclude_text.insert("1.0", "*.tmp\n*.lock\nlogs/debug/**")
 
         progress_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
         progress_panel.grid(row=2, column=0, sticky="ew", pady=(0, 14))
         progress_panel.columnconfigure(0, weight=1)
 
+        ttk.Label(progress_panel, text="Progress", style="Section.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
         self.progress_bar = ttk.Progressbar(progress_panel, mode="determinate", maximum=100)
-        self.progress_bar.grid(row=0, column=0, sticky="ew")
+        self.progress_bar.grid(row=1, column=0, sticky="ew")
         ttk.Label(progress_panel, textvariable=self.current_file_var, style="Panel.TLabel").grid(
-            row=1, column=0, sticky="w", pady=(8, 0)
+            row=2, column=0, sticky="w", pady=(8, 0)
         )
         timing = ttk.Frame(progress_panel, style="Panel.TFrame")
-        timing.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        timing.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         timing.columnconfigure(1, weight=1)
         ttk.Label(timing, textvariable=self.last_sync_var, style="Panel.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(timing, textvariable=self.next_sync_var, style="Panel.TLabel").grid(row=0, column=1, sticky="e")
@@ -327,15 +427,24 @@ class SyncApp(tk.Tk):
         controls.grid(row=4, column=0, sticky="ew", pady=(12, 0))
         controls.columnconfigure(4, weight=1)
 
-        self.start_button = ttk.Button(controls, text="Start monitor", style="Primary.TButton", command=self.start_monitor)
+        self.start_button = self.make_button(controls, "Start monitor", self.start_monitor, "primary")
         self.start_button.grid(row=0, column=0, sticky="w")
-        self.preview_button = ttk.Button(controls, text="Preview", command=self.preview_sync)
+        self.preview_button = self.make_button(controls, "Preview", self.preview_sync, "secondary")
         self.preview_button.grid(row=0, column=1, sticky="w", padx=(10, 0))
-        self.sync_now_button = ttk.Button(controls, text="Sync now", command=self.sync_now, state="disabled")
+        self.sync_now_button = self.make_button(controls, "Sync now", self.sync_now, "success", state="disabled")
         self.sync_now_button.grid(row=0, column=2, sticky="w", padx=(10, 0))
-        self.stop_button = ttk.Button(controls, text="Stop", style="Danger.TButton", command=self.stop_monitor, state="disabled")
+        self.stop_button = self.make_button(controls, "Stop", self.stop_monitor, "danger", state="disabled")
         self.stop_button.grid(row=0, column=3, sticky="w", padx=(10, 0))
-        ttk.Label(controls, textvariable=self.status_var, style="Subtle.TLabel").grid(row=0, column=5, sticky="e")
+        self.status_badge = tk.Label(
+            controls,
+            textvariable=self.status_var,
+            bg=COLORS["badge_idle_bg"],
+            fg=COLORS["badge_idle_text"],
+            padx=12,
+            pady=6,
+            font=("Segoe UI", 10, "bold"),
+        )
+        self.status_badge.grid(row=0, column=5, sticky="e")
 
         log_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
         log_panel.grid(row=3, column=0, sticky="nsew")
@@ -345,8 +454,8 @@ class SyncApp(tk.Tk):
         log_header = ttk.Frame(log_panel, style="Panel.TFrame")
         log_header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         log_header.columnconfigure(0, weight=1)
-        ttk.Label(log_header, text="Log", style="Panel.TLabel", font=("Segoe UI", 11, "bold")).grid(row=0, column=0, sticky="w")
-        ttk.Button(log_header, text="Clear", command=self.clear_log).grid(row=0, column=1, sticky="e")
+        ttk.Label(log_header, text="Activity log", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        self.make_button(log_header, "Clear", self.clear_log, "secondary").grid(row=0, column=1, sticky="e")
 
         log_frame = ttk.Frame(log_panel, style="Panel.TFrame")
         log_frame.grid(row=1, column=0, sticky="nsew")
@@ -372,14 +481,14 @@ class SyncApp(tk.Tk):
         ttk.Label(parent, text=label, style="Panel.TLabel").grid(row=row, column=0, sticky="w", pady=(0, 10))
         entry = ttk.Entry(parent, textvariable=variable)
         entry.grid(row=row, column=1, sticky="ew", padx=(0, 10), pady=(0, 10))
-        ttk.Button(parent, text="Browse", command=command).grid(row=row, column=2, sticky="e", pady=(0, 10))
+        self.make_button(parent, "Browse", command, "secondary").grid(row=row, column=2, sticky="e", pady=(0, 10))
 
     def show_help(self) -> None:
         window = tk.Toplevel(self)
         window.title("Help - Remote Data Sync")
         window.geometry("720x640")
         window.minsize(560, 420)
-        window.configure(bg="#f5f7fb")
+        window.configure(bg=COLORS["app_bg"])
         window.transient(self)
 
         container = ttk.Frame(window, padding=16)
@@ -398,7 +507,7 @@ class SyncApp(tk.Tk):
             text_frame,
             wrap="word",
             bg="#ffffff",
-            fg="#182230",
+            fg=COLORS["text"],
             relief="flat",
             font=("Segoe UI", 10),
             padx=12,
@@ -411,7 +520,7 @@ class SyncApp(tk.Tk):
         help_text.insert("1.0", HELP_TEXT)
         help_text.configure(state="disabled")
 
-        ttk.Button(container, text="Close", command=window.destroy).grid(row=2, column=0, sticky="e", pady=(12, 0))
+        self.make_button(container, "Close", window.destroy, "primary").grid(row=2, column=0, sticky="e", pady=(12, 0))
 
     def choose_source(self) -> None:
         path = filedialog.askdirectory(title="Choose source folder")
@@ -567,10 +676,10 @@ class SyncApp(tk.Tk):
             elif event_type == "next_sync":
                 self.next_sync_var.set(f"Next sync: {payload}")
             elif event_type == "preview_done":
-                self.preview_button.configure(state="normal")
-                self.status_var.set("Idle")
+                self.set_button_state(self.preview_button, "normal")
+                self.set_status("Idle", "idle")
             elif event_type == "alert":
-                self.status_var.set("Sync errors detected")
+                self.set_status("Sync errors detected", "error")
                 messagebox.showwarning(APP_TITLE, str(payload))
 
         if self.worker and not self.worker.is_alive() and self.stop_button["state"] == "normal":
@@ -692,8 +801,8 @@ class SyncApp(tk.Tk):
             messagebox.showerror(APP_TITLE, str(error))
             return
 
-        self.preview_button.configure(state="disabled")
-        self.status_var.set("Previewing")
+        self.set_button_state(self.preview_button, "disabled")
+        self.set_status("Previewing", "idle")
 
         def run_preview() -> None:
             try:
@@ -721,13 +830,24 @@ class SyncApp(tk.Tk):
 
     def set_running(self, running: bool) -> None:
         state = "disabled" if running else "normal"
-        self.start_button.configure(state=state)
-        self.preview_button.configure(state=state)
-        self.sync_now_button.configure(state="normal" if running else "disabled")
-        self.stop_button.configure(state="normal" if running else "disabled")
-        self.status_var.set("Monitoring" if running else "Idle")
+        self.set_button_state(self.start_button, state)
+        self.set_button_state(self.preview_button, state)
+        self.set_button_state(self.sync_now_button, "normal" if running else "disabled")
+        self.set_button_state(self.stop_button, "normal" if running else "disabled")
+        self.set_status("Monitoring" if running else "Idle", "running" if running else "idle")
         if not running:
             self.next_sync_var.set("Next sync: not scheduled")
+
+    def set_status(self, text: str, kind: str) -> None:
+        self.status_var.set(text)
+        if not hasattr(self, "status_badge"):
+            return
+        if kind == "running":
+            self.status_badge.configure(bg=COLORS["badge_running_bg"], fg=COLORS["badge_running_text"])
+        elif kind == "error":
+            self.status_badge.configure(bg=COLORS["badge_error_bg"], fg=COLORS["badge_error_text"])
+        else:
+            self.status_badge.configure(bg=COLORS["badge_idle_bg"], fg=COLORS["badge_idle_text"])
 
     def load_settings(self) -> None:
         self.startup_var.set(self.is_startup_enabled())
