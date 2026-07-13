@@ -16,7 +16,7 @@ import time
 import tkinter as tk
 from datetime import datetime, timedelta
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sync_once
 
@@ -110,7 +110,9 @@ class SyncApp(tk.Tk):
 
         self.event_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.worker: SyncWorker | None = None
+        self.profiles: dict[str, dict] = {}
 
+        self.profile_var = tk.StringVar(value="Default")
         self.source_var = tk.StringVar()
         self.destination_var = tk.StringVar()
         self.interval_var = tk.StringVar(value="60")
@@ -178,19 +180,31 @@ class SyncApp(tk.Tk):
         settings.grid(row=1, column=0, sticky="ew", pady=(0, 14))
         settings.columnconfigure(1, weight=1)
 
-        self.add_path_row(settings, 0, "Source", self.source_var, self.choose_source)
-        self.add_path_row(settings, 1, "Destination", self.destination_var, self.choose_destination)
+        ttk.Label(settings, text="Profile", style="Panel.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
+        profile_frame = ttk.Frame(settings, style="Panel.TFrame")
+        profile_frame.grid(row=0, column=1, sticky="ew", pady=(0, 10))
+        profile_frame.columnconfigure(0, weight=1)
+        self.profile_combo = ttk.Combobox(profile_frame, textvariable=self.profile_var, state="readonly")
+        self.profile_combo.grid(row=0, column=0, sticky="ew")
+        self.profile_combo.bind("<<ComboboxSelected>>", self.on_profile_selected)
+        ttk.Button(profile_frame, text="Save as", command=self.save_profile_as).grid(row=0, column=1, padx=(8, 0))
+        ttk.Button(profile_frame, text="Delete", command=self.delete_profile).grid(row=0, column=2, padx=(8, 0))
+        ttk.Button(profile_frame, text="Import", command=self.import_profile).grid(row=0, column=3, padx=(8, 0))
+        ttk.Button(profile_frame, text="Export", command=self.export_profile).grid(row=0, column=4, padx=(8, 0))
 
-        ttk.Label(settings, text="Sync every", style="Panel.TLabel").grid(row=2, column=0, sticky="w", pady=(10, 0))
+        self.add_path_row(settings, 1, "Source", self.source_var, self.choose_source)
+        self.add_path_row(settings, 2, "Destination", self.destination_var, self.choose_destination)
+
+        ttk.Label(settings, text="Sync every", style="Panel.TLabel").grid(row=3, column=0, sticky="w", pady=(10, 0))
         interval_frame = ttk.Frame(settings, style="Panel.TFrame")
-        interval_frame.grid(row=2, column=1, sticky="w", pady=(10, 0))
+        interval_frame.grid(row=3, column=1, sticky="w", pady=(10, 0))
         interval_spin = ttk.Spinbox(interval_frame, from_=5, to=86400, increment=5, textvariable=self.interval_var, width=10)
         interval_spin.pack(side="left")
         ttk.Label(interval_frame, text="seconds", style="Panel.TLabel").pack(side="left", padx=(8, 0))
 
-        ttk.Label(settings, text="Stable wait", style="Panel.TLabel").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(settings, text="Stable wait", style="Panel.TLabel").grid(row=4, column=0, sticky="w", pady=(10, 0))
         stable_frame = ttk.Frame(settings, style="Panel.TFrame")
-        stable_frame.grid(row=3, column=1, sticky="w", pady=(10, 0))
+        stable_frame.grid(row=4, column=1, sticky="w", pady=(10, 0))
         stable_spin = ttk.Spinbox(
             stable_frame,
             from_=0,
@@ -205,13 +219,13 @@ class SyncApp(tk.Tk):
         )
 
         options = ttk.Frame(settings, style="Panel.TFrame")
-        options.grid(row=4, column=1, sticky="w", pady=(12, 0))
+        options.grid(row=5, column=1, sticky="w", pady=(12, 0))
         ttk.Checkbutton(options, text="Delete files missing from source", variable=self.delete_var).pack(side="left")
         ttk.Checkbutton(options, text="Use checksum compare", variable=self.checksum_var).pack(side="left", padx=(18, 0))
 
-        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=5, column=0, sticky="nw", pady=(12, 0))
+        ttk.Label(settings, text="Exclude", style="Panel.TLabel").grid(row=6, column=0, sticky="nw", pady=(12, 0))
         self.exclude_text = tk.Text(settings, height=4, wrap="none", relief="solid", borderwidth=1, font=("Consolas", 10))
-        self.exclude_text.grid(row=5, column=1, sticky="ew", pady=(12, 0))
+        self.exclude_text.grid(row=6, column=1, sticky="ew", pady=(12, 0))
         self.exclude_text.insert("1.0", "*.tmp\n*.lock\nlogs/debug/**")
 
         progress_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
@@ -287,6 +301,114 @@ class SyncApp(tk.Tk):
         path = filedialog.askdirectory(title="Choose destination folder")
         if path:
             self.destination_var.set(path)
+
+    def get_form_settings(self) -> dict:
+        excludes = [
+            line.strip()
+            for line in self.exclude_text.get("1.0", "end").splitlines()
+            if line.strip()
+        ]
+        return {
+            "source": self.source_var.get().strip(),
+            "destination": self.destination_var.get().strip(),
+            "interval": self.interval_var.get().strip(),
+            "stable_seconds": self.stable_seconds_var.get().strip(),
+            "delete": self.delete_var.get(),
+            "checksum": self.checksum_var.get(),
+            "exclude": excludes,
+        }
+
+    def apply_form_settings(self, data: dict) -> None:
+        self.source_var.set(data.get("source", ""))
+        self.destination_var.set(data.get("destination", ""))
+        self.interval_var.set(str(data.get("interval", "60")))
+        self.stable_seconds_var.set(str(data.get("stable_seconds", "2")))
+        self.delete_var.set(bool(data.get("delete", False)))
+        self.checksum_var.set(bool(data.get("checksum", False)))
+
+        excludes = data.get("exclude", ["*.tmp", "*.lock", "logs/debug/**"])
+        self.exclude_text.delete("1.0", "end")
+        if isinstance(excludes, list):
+            self.exclude_text.insert("1.0", "\n".join(str(item) for item in excludes))
+
+    def refresh_profile_combo(self) -> None:
+        if not self.profiles:
+            self.profiles["Default"] = self.get_form_settings()
+        names = sorted(self.profiles)
+        self.profile_combo.configure(values=names)
+        if self.profile_var.get() not in self.profiles:
+            self.profile_var.set(names[0])
+
+    def on_profile_selected(self, _event=None) -> None:
+        profile = self.profiles.get(self.profile_var.get())
+        if profile:
+            self.apply_form_settings(profile)
+
+    def save_current_profile(self) -> None:
+        self.profiles[self.profile_var.get() or "Default"] = self.get_form_settings()
+
+    def save_profile_as(self) -> None:
+        name = simpledialog.askstring(APP_TITLE, "Profile name:", parent=self)
+        if not name:
+            return
+        name = name.strip()
+        if not name:
+            return
+        self.profile_var.set(name)
+        self.save_current_profile()
+        self.refresh_profile_combo()
+        self.save_settings()
+
+    def delete_profile(self) -> None:
+        name = self.profile_var.get()
+        if len(self.profiles) <= 1:
+            messagebox.showinfo(APP_TITLE, "At least one profile is required.")
+            return
+        if not messagebox.askyesno(APP_TITLE, f"Delete profile '{name}'?"):
+            return
+        self.profiles.pop(name, None)
+        self.profile_var.set(sorted(self.profiles)[0])
+        self.refresh_profile_combo()
+        self.on_profile_selected()
+        self.save_settings()
+
+    def import_profile(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Import profile",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            messagebox.showerror(APP_TITLE, f"Could not import profile: {error}")
+            return
+
+        profile_data = data.get("profile", data)
+        name = str(data.get("name") or Path(path).stem or "Imported").strip()
+        self.profiles[name] = profile_data
+        self.profile_var.set(name)
+        self.refresh_profile_combo()
+        self.apply_form_settings(profile_data)
+        self.save_settings()
+
+    def export_profile(self) -> None:
+        self.save_current_profile()
+        name = self.profile_var.get()
+        path = filedialog.asksaveasfilename(
+            title="Export profile",
+            defaultextension=".json",
+            initialfile=f"{name}.json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        data = {"name": name, "profile": self.profiles[name]}
+        try:
+            Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except OSError as error:
+            messagebox.showerror(APP_TITLE, f"Could not export profile: {error}")
 
     def append_log(self, message: str) -> None:
         self.log_text.configure(state="normal")
@@ -437,38 +559,31 @@ class SyncApp(tk.Tk):
 
     def load_settings(self) -> None:
         if not SETTINGS_FILE.exists():
+            self.profiles["Default"] = self.get_form_settings()
+            self.refresh_profile_combo()
             return
         try:
             data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            self.profiles["Default"] = self.get_form_settings()
+            self.refresh_profile_combo()
             return
 
-        self.source_var.set(data.get("source", ""))
-        self.destination_var.set(data.get("destination", ""))
-        self.interval_var.set(str(data.get("interval", "60")))
-        self.stable_seconds_var.set(str(data.get("stable_seconds", "2")))
-        self.delete_var.set(bool(data.get("delete", False)))
-        self.checksum_var.set(bool(data.get("checksum", False)))
+        if isinstance(data.get("profiles"), dict):
+            self.profiles = data["profiles"]
+            self.profile_var.set(str(data.get("current_profile", "Default")))
+        else:
+            self.profiles = {"Default": data}
+            self.profile_var.set("Default")
 
-        excludes = data.get("exclude")
-        if isinstance(excludes, list):
-            self.exclude_text.delete("1.0", "end")
-            self.exclude_text.insert("1.0", "\n".join(str(item) for item in excludes))
+        self.refresh_profile_combo()
+        self.on_profile_selected()
 
     def save_settings(self) -> None:
-        excludes = [
-            line.strip()
-            for line in self.exclude_text.get("1.0", "end").splitlines()
-            if line.strip()
-        ]
+        self.save_current_profile()
         data = {
-            "source": self.source_var.get().strip(),
-            "destination": self.destination_var.get().strip(),
-            "interval": self.interval_var.get().strip(),
-            "stable_seconds": self.stable_seconds_var.get().strip(),
-            "delete": self.delete_var.get(),
-            "checksum": self.checksum_var.get(),
-            "exclude": excludes,
+            "current_profile": self.profile_var.get(),
+            "profiles": self.profiles,
         }
         SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 

@@ -13,6 +13,7 @@ python .\sync_gui.py
 Hoac double-click `run_gui.bat`.
 
 Trong GUI, chon `Source`, `Destination`, thiet lap `Sync every`, bam `Start monitor`. App se sync lap lai cho den khi bam `Stop` hoac dong cua so.
+Co the luu nhieu profile, import/export profile JSON, va bam `Sync now` de sync ngay lap tuc khi monitor dang chay.
 
 Build GUI thanh file exe:
 
