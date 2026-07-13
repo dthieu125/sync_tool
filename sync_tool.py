@@ -34,6 +34,7 @@ DEFAULT_EXCLUDES = [
 ]
 
 LogFn = Callable[[str], None]
+ProgressFn = Callable[["SyncProgress"], None]
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,15 @@ class SyncStats:
     skipped: int = 0
     deleted: int = 0
     failed: int = 0
+    bytes_copied: int = 0
+
+
+@dataclass(frozen=True)
+class SyncProgress:
+    phase: str
+    current: int = 0
+    total: int = 0
+    relative_path: str = ""
     bytes_copied: int = 0
 
 
@@ -209,7 +219,16 @@ def delete_entry(path: Path, config: SyncConfig, logger: LogFn = log) -> None:
     logger(f"Deleted: {path}")
 
 
-def sync_once(config: SyncConfig, logger: LogFn = log) -> SyncStats:
+def emit_progress(progress_callback: ProgressFn | None, progress: SyncProgress) -> None:
+    if progress_callback is not None:
+        progress_callback(progress)
+
+
+def sync_once(
+    config: SyncConfig,
+    logger: LogFn = log,
+    progress_callback: ProgressFn | None = None,
+) -> SyncStats:
     stats = SyncStats()
     source_root = config.source.resolve()
     destination_root = config.destination.resolve()
@@ -220,11 +239,24 @@ def sync_once(config: SyncConfig, logger: LogFn = log) -> SyncStats:
     if not config.dry_run:
         destination_root.mkdir(parents=True, exist_ok=True)
 
+    emit_progress(progress_callback, SyncProgress(phase="scanning"))
+    source_files = list(walk_source_files(source_root, config.excludes))
+    total_files = len(source_files)
     seen_relative_files: set[Path] = set()
 
-    for source_file, relative_file in walk_source_files(source_root, config.excludes):
+    for index, (source_file, relative_file) in enumerate(source_files, start=1):
         destination_file = destination_root / relative_file
         seen_relative_files.add(relative_file)
+        emit_progress(
+            progress_callback,
+            SyncProgress(
+                phase="copying",
+                current=index,
+                total=total_files,
+                relative_path=normalize_relative(relative_file),
+                bytes_copied=stats.bytes_copied,
+            ),
+        )
 
         try:
             if files_match(source_file, destination_file, config.checksum):
@@ -238,6 +270,7 @@ def sync_once(config: SyncConfig, logger: LogFn = log) -> SyncStats:
             logger(f"FAILED copy {source_file} -> {destination_file}: {error}")
 
     if config.delete:
+        emit_progress(progress_callback, SyncProgress(phase="deleting", total=total_files))
         for destination_entry, relative_entry in walk_destination_entries(destination_root, config.excludes):
             if relative_entry in seen_relative_files:
                 continue
@@ -248,6 +281,15 @@ def sync_once(config: SyncConfig, logger: LogFn = log) -> SyncStats:
                 stats.failed += 1
                 logger(f"FAILED delete {destination_entry}: {error}")
 
+    emit_progress(
+        progress_callback,
+        SyncProgress(
+            phase="done",
+            current=total_files,
+            total=total_files,
+            bytes_copied=stats.bytes_copied,
+        ),
+    )
     return stats
 
 

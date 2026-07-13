@@ -13,10 +13,11 @@ import queue
 import threading
 import time
 import tkinter as tk
+from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from sync_tool import DEFAULT_EXCLUDES, SyncConfig, human_size, sync_once
+from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sync_once
 
 
 APP_TITLE = "Remote Data Sync"
@@ -24,10 +25,11 @@ SETTINGS_FILE = Path("sync_gui_settings.json")
 
 
 class SyncWorker:
-    def __init__(self, config: SyncConfig, log_queue: queue.Queue[str]) -> None:
+    def __init__(self, config: SyncConfig, event_queue: queue.Queue[tuple[str, object]]) -> None:
         self.config = config
-        self.log_queue = log_queue
+        self.event_queue = event_queue
         self.stop_event = threading.Event()
+        self.sync_now_event = threading.Event()
         self.thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -36,13 +38,26 @@ class SyncWorker:
 
     def stop(self) -> None:
         self.stop_event.set()
+        self.sync_now_event.set()
+
+    def sync_now(self) -> None:
+        self.sync_now_event.set()
 
     def is_alive(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
 
     def log(self, message: str) -> None:
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        self.log_queue.put(f"[{timestamp}] {message}")
+        self.event_queue.put(("log", f"[{timestamp}] {message}"))
+
+    def progress(self, progress: SyncProgress) -> None:
+        self.event_queue.put(("progress", progress))
+
+    def wait_for_next_run(self, wait_seconds: float) -> None:
+        deadline = datetime.now() + timedelta(seconds=wait_seconds)
+        self.event_queue.put(("next_sync", deadline.strftime("%Y-%m-%d %H:%M:%S")))
+        self.sync_now_event.wait(wait_seconds)
+        self.sync_now_event.clear()
 
     def run(self) -> None:
         self.log(f"Source: {self.config.source}")
@@ -53,20 +68,21 @@ class SyncWorker:
         while not self.stop_event.is_set():
             started = time.monotonic()
             try:
-                stats = sync_once(self.config, logger=self.log)
+                stats = sync_once(self.config, logger=self.log, progress_callback=self.progress)
                 elapsed = time.monotonic() - started
                 self.log(
                     "Done: "
                     f"copied={stats.copied}, skipped={stats.skipped}, "
                     f"deleted={stats.deleted}, failed={stats.failed}, "
-                    f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
+                        f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
                 )
+                self.event_queue.put(("last_sync", time.strftime("%Y-%m-%d %H:%M:%S")))
             except Exception as error:
                 self.log(f"FAILED sync: {error}")
 
             wait_seconds = max(float(self.config.interval or 1), 1.0)
             self.log(f"Next sync in {wait_seconds:.0f}s.")
-            self.stop_event.wait(wait_seconds)
+            self.wait_for_next_run(wait_seconds)
 
         self.log("Monitor stopped.")
 
@@ -78,7 +94,7 @@ class SyncApp(tk.Tk):
         self.geometry("920x640")
         self.minsize(780, 560)
 
-        self.log_queue: queue.Queue[str] = queue.Queue()
+        self.event_queue: queue.Queue[tuple[str, object]] = queue.Queue()
         self.worker: SyncWorker | None = None
 
         self.source_var = tk.StringVar()
@@ -87,11 +103,14 @@ class SyncApp(tk.Tk):
         self.delete_var = tk.BooleanVar(value=False)
         self.checksum_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Idle")
+        self.current_file_var = tk.StringVar(value="No sync has run yet")
+        self.last_sync_var = tk.StringVar(value="Last sync: never")
+        self.next_sync_var = tk.StringVar(value="Next sync: not scheduled")
 
         self.configure_style()
         self.build_ui()
         self.load_settings()
-        self.poll_log_queue()
+        self.poll_event_queue()
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -117,7 +136,7 @@ class SyncApp(tk.Tk):
         outer = ttk.Frame(self, padding=20)
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(2, weight=1)
+        outer.rowconfigure(3, weight=1)
 
         header = ttk.Frame(outer)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 16))
@@ -154,18 +173,35 @@ class SyncApp(tk.Tk):
         self.exclude_text.grid(row=4, column=1, sticky="ew", pady=(12, 0))
         self.exclude_text.insert("1.0", "*.tmp\n*.lock\nlogs/debug/**")
 
+        progress_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
+        progress_panel.grid(row=2, column=0, sticky="ew", pady=(0, 14))
+        progress_panel.columnconfigure(0, weight=1)
+
+        self.progress_bar = ttk.Progressbar(progress_panel, mode="determinate", maximum=100)
+        self.progress_bar.grid(row=0, column=0, sticky="ew")
+        ttk.Label(progress_panel, textvariable=self.current_file_var, style="Panel.TLabel").grid(
+            row=1, column=0, sticky="w", pady=(8, 0)
+        )
+        timing = ttk.Frame(progress_panel, style="Panel.TFrame")
+        timing.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        timing.columnconfigure(1, weight=1)
+        ttk.Label(timing, textvariable=self.last_sync_var, style="Panel.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(timing, textvariable=self.next_sync_var, style="Panel.TLabel").grid(row=0, column=1, sticky="e")
+
         controls = ttk.Frame(outer)
-        controls.grid(row=3, column=0, sticky="ew", pady=(12, 0))
-        controls.columnconfigure(2, weight=1)
+        controls.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        controls.columnconfigure(3, weight=1)
 
         self.start_button = ttk.Button(controls, text="Start monitor", style="Primary.TButton", command=self.start_monitor)
         self.start_button.grid(row=0, column=0, sticky="w")
+        self.sync_now_button = ttk.Button(controls, text="Sync now", command=self.sync_now, state="disabled")
+        self.sync_now_button.grid(row=0, column=1, sticky="w", padx=(10, 0))
         self.stop_button = ttk.Button(controls, text="Stop", style="Danger.TButton", command=self.stop_monitor, state="disabled")
-        self.stop_button.grid(row=0, column=1, sticky="w", padx=(10, 0))
-        ttk.Label(controls, textvariable=self.status_var, style="Subtle.TLabel").grid(row=0, column=3, sticky="e")
+        self.stop_button.grid(row=0, column=2, sticky="w", padx=(10, 0))
+        ttk.Label(controls, textvariable=self.status_var, style="Subtle.TLabel").grid(row=0, column=4, sticky="e")
 
         log_panel = ttk.Frame(outer, style="Panel.TFrame", padding=12)
-        log_panel.grid(row=2, column=0, sticky="nsew")
+        log_panel.grid(row=3, column=0, sticky="nsew")
         log_panel.columnconfigure(0, weight=1)
         log_panel.rowconfigure(1, weight=1)
 
@@ -222,18 +258,45 @@ class SyncApp(tk.Tk):
         self.log_text.delete("1.0", "end")
         self.log_text.configure(state="disabled")
 
-    def poll_log_queue(self) -> None:
+    def poll_event_queue(self) -> None:
         while True:
             try:
-                message = self.log_queue.get_nowait()
+                event_type, payload = self.event_queue.get_nowait()
             except queue.Empty:
                 break
-            self.append_log(message)
+            if event_type == "log":
+                self.append_log(str(payload))
+            elif event_type == "progress" and isinstance(payload, SyncProgress):
+                self.update_progress(payload)
+            elif event_type == "last_sync":
+                self.last_sync_var.set(f"Last sync: {payload}")
+            elif event_type == "next_sync":
+                self.next_sync_var.set(f"Next sync: {payload}")
 
         if self.worker and not self.worker.is_alive() and self.stop_button["state"] == "normal":
             self.set_running(False)
 
-        self.after(150, self.poll_log_queue)
+        self.after(150, self.poll_event_queue)
+
+    def update_progress(self, progress: SyncProgress) -> None:
+        if progress.phase == "scanning":
+            self.progress_bar.configure(value=0)
+            self.current_file_var.set("Scanning source files...")
+            return
+        if progress.phase == "deleting":
+            self.current_file_var.set("Deleting stale destination entries...")
+            return
+        if progress.phase == "done":
+            self.progress_bar.configure(value=100)
+            self.current_file_var.set(f"Sync complete. Copied {human_size(progress.bytes_copied)}.")
+            return
+
+        if progress.total > 0:
+            self.progress_bar.configure(value=(progress.current / progress.total) * 100)
+            self.current_file_var.set(f"{progress.current}/{progress.total}: {progress.relative_path}")
+        else:
+            self.progress_bar.configure(value=0)
+            self.current_file_var.set(progress.relative_path or "Syncing...")
 
     def build_config(self) -> SyncConfig:
         source_text = self.source_var.get().strip()
@@ -284,21 +347,29 @@ class SyncApp(tk.Tk):
             return
 
         self.save_settings()
-        self.worker = SyncWorker(config, self.log_queue)
+        self.worker = SyncWorker(config, self.event_queue)
         self.worker.start()
         self.set_running(True)
+
+    def sync_now(self) -> None:
+        if self.worker and self.worker.is_alive():
+            self.worker.sync_now()
+            self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Sync requested now."))
 
     def stop_monitor(self) -> None:
         if self.worker:
             self.worker.stop()
-            self.log_queue.put(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Stopping monitor...")
+            self.event_queue.put(("log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Stopping monitor..."))
         self.set_running(False)
 
     def set_running(self, running: bool) -> None:
         state = "disabled" if running else "normal"
         self.start_button.configure(state=state)
+        self.sync_now_button.configure(state="normal" if running else "disabled")
         self.stop_button.configure(state="normal" if running else "disabled")
         self.status_var.set("Monitoring" if running else "Idle")
+        if not running:
+            self.next_sync_var.set("Next sync: not scheduled")
 
     def load_settings(self) -> None:
         if not SETTINGS_FILE.exists():
