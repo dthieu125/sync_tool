@@ -16,13 +16,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-python -m PyInstaller ^
-    --noconfirm ^
-    --clean ^
-    --onefile ^
-    --windowed ^
-    --name RemoteDataSync ^
-    sync_gui.py
+python -m PyInstaller --noconfirm --clean RemoteDataSync.spec
 
 if errorlevel 1 (
     echo Build failed.

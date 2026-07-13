@@ -23,6 +23,7 @@ from sync_tool import DEFAULT_EXCLUDES, SyncConfig, SyncProgress, human_size, sy
 
 
 APP_TITLE = "Remote Data Sync"
+APP_VERSION = "1.1.0"
 APP_DIR_NAME = "RemoteDataSync"
 
 
@@ -111,7 +112,7 @@ class SyncWorker:
 class SyncApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title(APP_TITLE)
+        self.title(f"{APP_TITLE} {APP_VERSION}")
         self.geometry("920x640")
         self.minsize(780, 560)
 
