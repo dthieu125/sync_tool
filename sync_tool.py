@@ -20,7 +20,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 
 DEFAULT_EXCLUDES = [
@@ -32,6 +32,8 @@ DEFAULT_EXCLUDES = [
     ".pytest_cache",
     ".pytest_cache/**",
 ]
+
+LogFn = Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -147,7 +149,7 @@ def walk_destination_entries(destination_root: Path, excludes: Iterable[str]) ->
                 yield destination_dir, relative
 
 
-def retry(operation, retries: int, retry_delay: float) -> None:
+def retry(operation, retries: int, retry_delay: float, logger: LogFn = log) -> None:
     last_error: Exception | None = None
     for attempt in range(1, retries + 2):
         try:
@@ -157,18 +159,18 @@ def retry(operation, retries: int, retry_delay: float) -> None:
             last_error = error
             if attempt > retries:
                 break
-            log(f"Retry {attempt}/{retries} after error: {error}")
+            logger(f"Retry {attempt}/{retries} after error: {error}")
             time.sleep(retry_delay)
 
     assert last_error is not None
     raise last_error
 
 
-def copy_file(source: Path, destination: Path, config: SyncConfig) -> int:
+def copy_file(source: Path, destination: Path, config: SyncConfig, logger: LogFn = log) -> int:
     size = source.stat().st_size
 
     if config.dry_run:
-        log(f"DRY-RUN copy: {source} -> {destination}")
+        logger(f"DRY-RUN copy: {source} -> {destination}")
         return size
 
     def operation() -> None:
@@ -187,14 +189,14 @@ def copy_file(source: Path, destination: Path, config: SyncConfig) -> int:
             if temp_path.exists():
                 temp_path.unlink()
 
-    retry(operation, config.retries, config.retry_delay)
-    log(f"Copied: {source} -> {destination}")
+    retry(operation, config.retries, config.retry_delay, logger)
+    logger(f"Copied: {source} -> {destination}")
     return size
 
 
-def delete_entry(path: Path, config: SyncConfig) -> None:
+def delete_entry(path: Path, config: SyncConfig, logger: LogFn = log) -> None:
     if config.dry_run:
-        log(f"DRY-RUN delete: {path}")
+        logger(f"DRY-RUN delete: {path}")
         return
 
     def operation() -> None:
@@ -203,11 +205,11 @@ def delete_entry(path: Path, config: SyncConfig) -> None:
         else:
             path.unlink()
 
-    retry(operation, config.retries, config.retry_delay)
-    log(f"Deleted: {path}")
+    retry(operation, config.retries, config.retry_delay, logger)
+    logger(f"Deleted: {path}")
 
 
-def sync_once(config: SyncConfig) -> SyncStats:
+def sync_once(config: SyncConfig, logger: LogFn = log) -> SyncStats:
     stats = SyncStats()
     source_root = config.source.resolve()
     destination_root = config.destination.resolve()
@@ -229,22 +231,22 @@ def sync_once(config: SyncConfig) -> SyncStats:
                 stats.skipped += 1
                 continue
 
-            stats.bytes_copied += copy_file(source_file, destination_file, config)
+            stats.bytes_copied += copy_file(source_file, destination_file, config, logger)
             stats.copied += 1
         except OSError as error:
             stats.failed += 1
-            log(f"FAILED copy {source_file} -> {destination_file}: {error}")
+            logger(f"FAILED copy {source_file} -> {destination_file}: {error}")
 
     if config.delete:
         for destination_entry, relative_entry in walk_destination_entries(destination_root, config.excludes):
             if relative_entry in seen_relative_files:
                 continue
             try:
-                delete_entry(destination_entry, config)
+                delete_entry(destination_entry, config, logger)
                 stats.deleted += 1
             except OSError as error:
                 stats.failed += 1
-                log(f"FAILED delete {destination_entry}: {error}")
+                logger(f"FAILED delete {destination_entry}: {error}")
 
     return stats
 

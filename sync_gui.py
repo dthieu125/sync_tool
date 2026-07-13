@@ -16,7 +16,6 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-import sync_tool
 from sync_tool import DEFAULT_EXCLUDES, SyncConfig, human_size, sync_once
 
 
@@ -46,35 +45,30 @@ class SyncWorker:
         self.log_queue.put(f"[{timestamp}] {message}")
 
     def run(self) -> None:
-        original_log = sync_tool.log
-        sync_tool.log = self.log
-        try:
-            self.log(f"Source: {self.config.source}")
-            self.log(f"Destination: {self.config.destination}")
-            self.log(f"Interval: {self.config.interval:.0f}s")
-            self.log("Monitor started.")
+        self.log(f"Source: {self.config.source}")
+        self.log(f"Destination: {self.config.destination}")
+        self.log(f"Interval: {self.config.interval:.0f}s")
+        self.log("Monitor started.")
 
-            while not self.stop_event.is_set():
-                started = time.monotonic()
-                try:
-                    stats = sync_once(self.config)
-                    elapsed = time.monotonic() - started
-                    self.log(
-                        "Done: "
-                        f"copied={stats.copied}, skipped={stats.skipped}, "
-                        f"deleted={stats.deleted}, failed={stats.failed}, "
-                        f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
-                    )
-                except Exception as error:
-                    self.log(f"FAILED sync: {error}")
+        while not self.stop_event.is_set():
+            started = time.monotonic()
+            try:
+                stats = sync_once(self.config, logger=self.log)
+                elapsed = time.monotonic() - started
+                self.log(
+                    "Done: "
+                    f"copied={stats.copied}, skipped={stats.skipped}, "
+                    f"deleted={stats.deleted}, failed={stats.failed}, "
+                    f"bytes={human_size(stats.bytes_copied)}, elapsed={elapsed:.1f}s"
+                )
+            except Exception as error:
+                self.log(f"FAILED sync: {error}")
 
-                wait_seconds = max(float(self.config.interval or 1), 1.0)
-                self.log(f"Next sync in {wait_seconds:.0f}s.")
-                self.stop_event.wait(wait_seconds)
+            wait_seconds = max(float(self.config.interval or 1), 1.0)
+            self.log(f"Next sync in {wait_seconds:.0f}s.")
+            self.stop_event.wait(wait_seconds)
 
-            self.log("Monitor stopped.")
-        finally:
-            sync_tool.log = original_log
+        self.log("Monitor stopped.")
 
 
 class SyncApp(tk.Tk):
