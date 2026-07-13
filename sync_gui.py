@@ -54,6 +54,7 @@ class SyncWorker:
         self.stop_event = threading.Event()
         self.sync_now_event = threading.Event()
         self.thread: threading.Thread | None = None
+        self.consecutive_failures = 0
 
     def start(self) -> None:
         self.thread = threading.Thread(target=self.run, name="sync-worker", daemon=True)
@@ -92,6 +93,7 @@ class SyncWorker:
             started = time.monotonic()
             try:
                 stats = sync_once(self.config, logger=self.log, progress_callback=self.progress)
+                self.consecutive_failures = 0 if stats.failed == 0 else self.consecutive_failures + 1
                 elapsed = time.monotonic() - started
                 self.log(
                     "Done: "
@@ -101,7 +103,10 @@ class SyncWorker:
                 )
                 self.event_queue.put(("last_sync", time.strftime("%Y-%m-%d %H:%M:%S")))
             except Exception as error:
+                self.consecutive_failures += 1
                 self.log(f"FAILED sync: {error}")
+            if self.consecutive_failures == 3:
+                self.event_queue.put(("alert", "Sync failed 3 times in a row. Please check the network drive."))
 
             wait_seconds = max(float(self.config.interval or 1), 1.0)
             self.log(f"Next sync in {wait_seconds:.0f}s.")
@@ -464,6 +469,9 @@ class SyncApp(tk.Tk):
             elif event_type == "preview_done":
                 self.preview_button.configure(state="normal")
                 self.status_var.set("Idle")
+            elif event_type == "alert":
+                self.status_var.set("Sync errors detected")
+                messagebox.showwarning(APP_TITLE, str(payload))
 
         if self.worker and not self.worker.is_alive() and self.stop_button["state"] == "normal":
             self.set_running(False)
