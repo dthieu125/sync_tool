@@ -28,6 +28,8 @@ File exe se nam o:
 dist\RemoteDataSync.exe
 ```
 
+Khi tao tag dang `v1.1.0` va push len GitHub, GitHub Actions se tu build exe va attach vao Release.
+
 Chay CLI mot lan:
 
 ```powershell
